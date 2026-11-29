@@ -94,6 +94,19 @@ Codex skips a plugin's hooks until you review and trust them: run `/hooks`
 inside Codex once after installing, and again after any plugin update (trust
 is keyed to the hooks' hash).
 
+**Cursor Agent** (hooks register through [hookyard](https://github.com/noamsto/hookyard); the
+manifest is `adapters/cursor/hookyard.json`). On Nix, import
+`aeye.homeModules.default` next to hookyard's module. Otherwise render the
+manifest and install it with the hookyard release binary:
+
+```bash
+sed "s|/ADAPTER_DIR|<path-to-aeye>/adapters/cursor|" <path-to-aeye>/adapters/cursor/hookyard.json > ~/.config/aeye-cursor-hookyard.json
+hookyard install --manifest ~/.config/aeye-cursor-hookyard.json
+```
+
+Upgrading from `install.sh`, trust and skills: see
+[`adapters/cursor/README.md`](adapters/cursor/README.md#install).
+
 **pi** (run in a shell; the package root is `adapters/pi/`, not the repo root):
 
 ```bash

@@ -115,7 +115,7 @@ build-pi-plugin:
     (cd "{{hookyard_src}}" && GOOS=linux  GOARCH=amd64 go build -o "{{justfile_directory()}}/adapters/pi/bin/hookyard-linux-amd64"  ./cmd/hookyard)
     (cd "{{hookyard_src}}" && GOOS=darwin GOARCH=arm64 go build -o "{{justfile_directory()}}/adapters/pi/bin/hookyard-darwin-arm64" ./cmd/hookyard)
 
-# Re-vendor core/ into the Cursor adapter (hooks.json install ships its own copy).
+# Re-vendor core/ into the Cursor adapter (its handlers ship their own copy).
 sync-cursor-core:
     cp adapters/core/manifest-extract.sh adapters/core/manifest-lifecycle.sh adapters/cursor/scripts/core/
 

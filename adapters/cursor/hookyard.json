@@ -1,0 +1,9 @@
+{
+  "handlers": [
+    {"id": "aeye-cursor-diagram-guidance", "exec": "/ADAPTER_DIR/handlers/diagram-guidance.sh", "events": ["session_start"], "engines": ["cursor"]},
+    {"id": "aeye-cursor-session-reset", "exec": "/ADAPTER_DIR/handlers/session-reset.sh", "events": ["session_start"], "engines": ["cursor"]},
+    {"id": "aeye-cursor-session-backfill", "exec": "/ADAPTER_DIR/handlers/session-backfill.sh", "events": ["session_start"], "engines": ["cursor"], "lane": "fire_and_forget"},
+    {"id": "aeye-cursor-images", "exec": "/ADAPTER_DIR/handlers/images.sh", "events": ["post_tool"], "engines": ["cursor"], "match": ["Read", "Write", "Bash"]},
+    {"id": "aeye-cursor-diagrams", "exec": "/ADAPTER_DIR/handlers/diagrams.sh", "events": ["post_tool"], "engines": ["cursor"], "match": ["Write", "Bash"], "timeout_ms": 4300}
+  ]
+}

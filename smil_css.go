@@ -717,14 +717,14 @@ type cssResolver struct {
 // order, then the inline style. ok is false once the document has cost more
 // declaration applications than cssMaxApplies.
 func (r *cssResolver) resolve(d *svgDoc, i int) (cssAnim, bool) {
-	refs := slices.Clone(r.idx.tag[d.local(i)])
-	n := len(refs)
+	var byClass []cssRule
 	class, _ := d.attr(i, "class")
 	for c := range strings.FieldsSeq(class) {
-		refs = append(refs, r.idx.class[c]...)
+		byClass = append(byClass, r.idx.class[c]...)
 	}
-	slices.SortFunc(refs[n:], func(a, b cssRule) int { return cmp.Compare(a.order, b.order) })
-	refs = append(refs[:n], slices.CompactFunc(refs[n:], func(a, b cssRule) bool { return a.order == b.order })...)
+	slices.SortFunc(byClass, func(a, b cssRule) int { return cmp.Compare(a.order, b.order) })
+	byClass = slices.CompactFunc(byClass, func(a, b cssRule) bool { return a.order == b.order })
+	refs := slices.Concat(r.idx.tag[d.local(i)], byClass)
 	id, _ := d.attr(i, "id")
 	refs = append(refs, r.idx.id[id]...)
 	style, hasStyle := d.attr(i, "style")

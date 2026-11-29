@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
+	"strings"
 	"testing"
 )
 
@@ -171,6 +172,18 @@ func TestAnimEscapes(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("animationStore =\n%q\nwant\n%q", got, want)
+		}
+	})
+
+	t.Run("store honours the plan gap", func(t *testing.T) {
+		s := &animSet{Root: "/tmp/r", Blob: "/tmp/b", Plan: animPlan{W: 64, H: 48, GapMS: 167,
+			Frames: []animFrame{{Full: true, Rects: []animRect{{W: 64, H: 48, Size: 12288}}}}}}
+		got := animationStore(7, s, 10, 5)
+		if want := animStartLoop(7, 167); got[len(got)-1] != want {
+			t.Errorf("loop start = %q, want %q", got[len(got)-1], want)
+		}
+		if !strings.Contains(got[1], ",z=167;") {
+			t.Errorf("frame = %q, want z=167", got[1])
 		}
 	})
 

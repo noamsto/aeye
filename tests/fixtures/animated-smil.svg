@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120" viewBox="0 0 240 120">
+  <style>
+    @keyframes slide { from { transform: translate(0, 0) } to { transform: translate(40px, 0) } }
+    .slider { animation: slide 2s linear infinite alternate }
+  </style>
+  <rect width="240" height="120" fill="#ffffff"/>
+  <circle cx="40" cy="30" r="10" fill="#3366cc">
+    <animate attributeName="r" values="10;18;10" dur="2s" repeatCount="indefinite"/>
+  </circle>
+  <rect x="20" y="60" width="30" height="30" fill="#cc3333">
+    <animateTransform attributeName="transform" type="rotate" from="0 35 75" to="360 35 75" dur="2s" repeatCount="indefinite"/>
+  </rect>
+  <rect x="120" y="20" width="20" height="20" fill="#999999">
+    <set attributeName="fill" to="#22aa44" begin="1s" dur="indefinite"/>
+  </rect>
+  <rect class="slider" x="100" y="70" width="30" height="20" fill="#ff9900"/>
+  <circle class="aeye-pulse" cx="200" cy="90" r="12" fill="#6633cc"/>
+</svg>

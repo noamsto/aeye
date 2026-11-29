@@ -848,3 +848,109 @@ func TestDeleteCommitKeepsSharpD2(t *testing.T) {
 		}
 	})
 }
+
+// frameDiffStub installs an AEYE_RESVG stand-in that renders fixture A when the
+// SVG it is given equals frame 0 of svgData and fixture B otherwise, so frames
+// differ exactly when the sampled SVGs do.
+func frameDiffStub(t *testing.T, svgData []byte, n int) {
+	t.Helper()
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.png"), filepath.Join(dir, "b.png")
+	writeAnimPNG(t, a, false)
+	writeAnimPNG(t, b, true)
+	first := filepath.Join(dir, "frame0.svg")
+	if err := os.WriteFile(first, animFrameSVG(svgData, 0, n), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "resvg")
+	body := fmt.Sprintf("#!/bin/sh\nfor a; do in=$out; out=$a; done\nif cmp -s \"$in\" %q; then cp %q \"$out\"; else cp %q \"$out\"; fi\n", first, a, b)
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil { //nolint:gosec // test fixture in a temp dir
+		t.Fatal(err)
+	}
+	t.Setenv("AEYE_RESVG", script)
+	t.Setenv("AEYE_D2_FONT_DIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	resetAnimCaches(t)
+}
+
+func TestAnimSMILFixture(t *testing.T) {
+	data, err := os.ReadFile("tests/fixtures/animated-smil.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const boxW, boxH = 40, 30
+	n := animFrameCount(boxW, boxH)
+	frameDiffStub(t, data, n)
+	svg := filepath.Join(t.TempDir(), "smil.svg")
+	if err := os.WriteFile(svg, data, 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
+		t.Fatal(err)
+	}
+	if !vectorAnimates(svg) {
+		t.Fatal("vectorAnimates = false for the SMIL fixture")
+	}
+	set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial)
+	if set == nil {
+		t.Fatal("renderAnimFrames = nil")
+	}
+	if len(set.Plan.Frames) != n-1 || len(set.Plan.Frames[0].Rects) == 0 {
+		t.Fatalf("plan has %d frames, first rects %v; want %d frames with a changed rect", len(set.Plan.Frames), set.Plan.Frames, n-1)
+	}
+	if want := int(float64(animLoopMS(data))/float64(n) + 0.5); set.Plan.GapMS != want {
+		t.Errorf("GapMS = %d, want %d", set.Plan.GapMS, want)
+	}
+	if animLoopMS(data) != 4000 {
+		t.Errorf("animLoopMS = %d, want 4000", animLoopMS(data))
+	}
+}
+
+func TestAnimGapFollowsLoop(t *testing.T) {
+	gapFor := func(t *testing.T, svgData string, boxW, boxH int) int {
+		t.Helper()
+		n := animFrameCount(boxW, boxH)
+		frameDiffStub(t, []byte(svgData), n)
+		svg := filepath.Join(t.TempDir(), "g.svg")
+		if err := os.WriteFile(svg, []byte(svgData), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
+			t.Fatal(err)
+		}
+		set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial)
+		if set == nil {
+			t.Fatal("renderAnimFrames = nil")
+		}
+		return set.Plan.GapMS
+	}
+	smil := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect width="10" height="10">` +
+		`<animate attributeName="width" from="10" to="30" dur="2s" repeatCount="indefinite"/></rect></svg>`
+	pulse := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect class="aeye-pulse" width="10" height="10"/></svg>`
+
+	if got := gapFor(t, smil, 40, 30); got < 2000/12-1 || got > 2000/12+1 {
+		t.Errorf("SMIL 2s gap = %d, want about %d", got, 2000/12)
+	}
+	if got := gapFor(t, pulse, 40, 30); got != animGapMS {
+		t.Errorf("hooks-only gap = %d, want %d", got, animGapMS)
+	}
+	// 1600x1400 fits 11 frames of the budget: the fixed 1.2 s loop gets a longer gap.
+	n := animFrameCount(1600, 1400)
+	if n >= animFrameMax || n == 0 {
+		t.Skipf("budget gives n=%d, test needs 0<n<%d", n, animFrameMax)
+	}
+	want := int(float64(animLoopDefaultMS)/float64(n) + 0.5)
+	if got := gapFor(t, pulse, 1600, 1400); got != want {
+		t.Errorf("hooks-only n=%d gap = %d, want %d", n, got, want)
+	}
+}
+
+func TestAnimMotionOnlyStaysStatic(t *testing.T) {
+	const motion = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><circle r="3">` +
+		`<animateMotion path="M0 0 L30 0" dur="2s" repeatCount="indefinite"/></circle></svg>`
+	if svgAnimates([]byte(motion)) {
+		t.Error("svgAnimates = true for an animateMotion-only SVG")
+	}
+	svg := filepath.Join(t.TempDir(), "m.svg")
+	if err := os.WriteFile(svg, []byte(motion), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
+		t.Fatal(err)
+	}
+	resetAnimCaches(t)
+	if vectorAnimates(svg) {
+		t.Error("vectorAnimates = true for an animateMotion-only SVG")
+	}
+}

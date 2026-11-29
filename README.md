@@ -182,6 +182,19 @@ carousel, with or without kitty-pane mode. Inside tmux this needs
 kitty. `AEYE_ANIMATE=0` keeps them static; `AEYE_ANIMATE=full` sends whole
 frames instead of changed rectangles.
 
+The same loop plays SVG files with standard animation. Supported subset: SMIL
+`<animate>`, `<animateTransform>` (translate, scale, rotate) and `<set>`, and
+CSS `@keyframes` driven by `animation` (shorthand or longhands) on tag, `.class`
+or `#id` selectors and inline `style`. The loop is the LCM of the animation
+durations, capped at 12 s (beyond the cap it is the longest duration and
+shorter animations jump at the wrap). `aeye-*` hooks and D2 edges complete one
+cycle per loop. The frame gap is the loop length divided by the frame count, so
+a 2 s animation plays at about 167 ms per frame, and a box big enough to cut
+the frame count below 12 plays slower: the 1.2 s hook loop gets a longer gap.
+Anything unsupported (`<animateMotion>`, spline or paced timing, other
+selectors) stays at its static first state, as does a pathological file (over
+4 MiB, over 256 animations, malformed XML).
+
 ### Rendering a diagram without the carousel
 
 `aeye render` runs the same D2 pipeline as a standalone renderer, with no

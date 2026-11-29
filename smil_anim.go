@@ -50,6 +50,9 @@ type smilVal struct {
 }
 
 func smilFmtNum(v float64) string {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return "0"
+	}
 	return strconv.FormatFloat(math.Round(v*1e4)/1e4+0, 'f', -1, 64)
 }
 
@@ -59,7 +62,12 @@ func smilParseNum(s string) (smilVal, bool) {
 		return smilVal{}, false
 	}
 	f, err := strconv.ParseFloat(m[1], 64)
-	return smilVal{f: []float64{f}, unit: m[2], raw: s}, err == nil
+	return smilVal{f: []float64{f}, unit: m[2], raw: s}, err == nil && smilBounded(f)
+}
+
+// smilBounded reports whether v is a usable animation number; NaN is not.
+func smilBounded(v float64) bool {
+	return math.Abs(v) <= smilMaxNum
 }
 
 func smilParseColor(s string) (smilVal, bool) {
@@ -86,7 +94,7 @@ func smilParseColor(s string) (smilVal, bool) {
 		f := make([]float64, 3)
 		for i, p := range parts {
 			v, err := strconv.ParseFloat(strings.TrimSpace(p), 64)
-			if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			if err != nil || !smilBounded(v) {
 				return smilVal{}, false
 			}
 			f[i] = v
@@ -217,7 +225,7 @@ func smilParseClock(s string) (float64, bool) {
 	default:
 		v *= 1000
 	}
-	return v, true
+	return v, smilBounded(v)
 }
 
 type smilTiming struct {
@@ -291,7 +299,9 @@ func (d *svgDoc) smilTrack(i int) (animTrack, bool) {
 
 	tm := smilTiming{repeat: 1}
 	if b, has := d.attr(i, "begin"); has {
-		tm.begin, _ = smilParseClock(b)
+		if tm.begin, ok = smilParseClock(b); !ok {
+			return zero, false
+		}
 	}
 	fill, _ := d.attr(i, "fill")
 	tm.freeze = fill == "freeze"
@@ -303,7 +313,7 @@ func (d *svgDoc) smilTrack(i int) (animTrack, bool) {
 			return zero, false
 		}
 		forever := !hasDur || durStr == "indefinite"
-		if !forever && (!durOK || dur <= 0 || dur > smilMaxDurMS) {
+		if !forever && (!durOK || dur < smilMinDurMS || dur > smilMaxDurMS) {
 			return zero, false
 		}
 		period := 0.0
@@ -317,7 +327,7 @@ func (d *svgDoc) smilTrack(i int) (animTrack, bool) {
 			return to, true
 		}}, true
 	}
-	if !hasDur || !durOK || dur <= 0 || dur > smilMaxDurMS {
+	if !hasDur || !durOK || dur < smilMinDurMS || dur > smilMaxDurMS {
 		return zero, false
 	}
 	tm.dur = dur

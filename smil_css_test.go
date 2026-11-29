@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 const cssFade = `@keyframes fade { from { opacity: 0 } to { opacity: 1 } }`
@@ -243,6 +246,107 @@ func TestCSSExcludesD2Dashdraw(t *testing.T) {
 			}
 			if svgAnimates(in) && name == "synthetic" && smilAnimates(in) {
 				t.Error("smilAnimates counted a D2 edge")
+			}
+		})
+	}
+}
+
+func cssDocBody(style, body string) []byte {
+	return []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><style><![CDATA[` + style + `]]></style>` + body + `</svg>`)
+}
+
+func TestCSSHostileSheetsStayStaticAndFast(t *testing.T) {
+	positions := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "%g%%,", float64(i)/float64(n)*100)
+		}
+		return strings.TrimSuffix(b.String(), ",")
+	}
+	decls := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, "p%d:0;", i)
+		}
+		return b.String()
+	}
+	rules := func(n int) string {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, ".c%d { animation: fade 2s linear infinite }", i)
+		}
+		return b.String()
+	}
+	var stops strings.Builder
+	for i := range 100000 {
+		fmt.Fprintf(&stops, "%g%% { opacity: 0 }", float64(i)/1000)
+	}
+	cases := map[string][]byte{
+		"selector list x declarations": cssDocBody(`@keyframes k { `+positions(3000)+` { `+decls(3000)+` } } .a { animation: k 2s }`,
+			strings.Repeat(`<g class="a"/>`, 5000)),
+		"300k selector list": cssDocBody(cssFade+strings.Repeat(".a,", 300000)+` .a { animation: fade 2s }`,
+			strings.Repeat(`<g class="a"/>`, 5000)),
+		"100k keyframe stops": cssDocBody(`@keyframes k { `+stops.String()+` } .a { animation: k 2s }`,
+			strings.Repeat(`<rect class="a"/>`, 5000)),
+		"65 selectors in a block": cssDocBody(`@keyframes k { `+positions(65)+` { opacity: 0 } } .a { animation: k 2s }`, `<rect class="a"/>`),
+		"65 distinct positions": cssDocBody(`@keyframes k { `+strings.ReplaceAll(positions(65), ",", " { opacity: 0 } ")+` { opacity: 1 } } .a { animation: k 2s }`,
+			`<rect class="a"/>`),
+		"257 rules": cssDocBody(cssFade+rules(257), `<rect class="c0"/>`),
+		"oversized style": cssDocBody(cssFade+` .a { animation: fade 2s }`+"/*"+strings.Repeat("x", 70<<10)+"*/",
+			`<rect class="a"/>`),
+	}
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			start := time.Now()
+			animates := svgAnimates(in)
+			out := smilSample(in, 500)
+			if d := time.Since(start); d > time.Second {
+				t.Errorf("took %v", d)
+			}
+			if animates {
+				t.Error("svgAnimates = true")
+			}
+			if !bytes.Equal(out, in) {
+				t.Error("smilSample changed the input")
+			}
+		})
+	}
+}
+
+func TestCSSMixedCaseAnimationName(t *testing.T) {
+	const style = `@keyframes fadeIn { from { opacity: 0 } to { opacity: 1 } }`
+	for name, rule := range map[string]string{
+		"shorthand": `#r { animation: fadeIn 2s LINEAR Infinite }`,
+		"longhand":  `#r { animation-name: fadeIn; animation-duration: 2s; animation-timing-function: linear }`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := cssOpacity(t, cssDoc(style+rule, ""), 1000); got != 0.5 {
+				t.Errorf("opacity = %v, want 0.5", got)
+			}
+		})
+	}
+}
+
+func TestCSSClassRulesApplyInSourceOrder(t *testing.T) {
+	const style = `@keyframes slow { from { opacity: 0 } to { opacity: 1 } }` + cssFade +
+		`.a { animation: fade 2s linear infinite } .b { animation: slow 4s linear infinite }`
+	for _, class := range []string{"a b", "b a", "b a b"} {
+		if got := cssOpacity(t, cssDoc(style, `class="`+class+`"`), 1000); got != 0.25 {
+			t.Errorf("class %q: opacity = %v, want 0.25 from the later .b rule", class, got)
+		}
+	}
+}
+
+func TestCSSBadTimingValuesStayStatic(t *testing.T) {
+	for name, anim := range map[string]string{
+		"huge bezier y": `fade 2s cubic-bezier(0, 1e308, 1, 1) infinite`,
+		"huge delay":    `fade 2s 1e400s infinite`,
+		"huge duration": `fade 99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999s infinite`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := cssDoc(cssFade+` #r { animation: `+anim+` }`, "")
+			if !bytes.Equal(smilSample(in, 1000), in) {
+				t.Error("must stay static")
 			}
 		})
 	}

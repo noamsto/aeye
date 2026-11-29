@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"cmp"
 	"fmt"
 	"math"
 	"regexp"
@@ -33,12 +32,6 @@ var (
 // distinct frames.
 func svgAnimates(svg []byte) bool {
 	return slices.ContainsFunc(animPathTagRe.FindAll(svg, -1), animEdgeRe.Match) || animHookRe.Match(svg) || smilAnimates(svg)
-}
-
-// animLoopMS is the loop length in ms: that of the standard animations, else
-// the fixed hook/D2 loop.
-func animLoopMS(svg []byte) int {
-	return cmp.Or(smilLoopMS(svg), animLoopDefaultMS)
 }
 
 // animFrameSVG returns loop frame k of n, with standard animations sampled at

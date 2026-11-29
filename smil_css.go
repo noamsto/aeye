@@ -1,12 +1,26 @@
 package main
 
 import (
+	"cmp"
 	"math"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+)
+
+// Caps for untrusted CSS; anything beyond them leaves the document static.
+const (
+	cssMaxStyleBytes        = 64 << 10
+	cssMaxRules             = 256
+	cssMaxKeyframeSelectors = 64
+	// cssMaxApplies bounds the animation declarations applied across all
+	// elements, which rules and elements alone don't: each can match many.
+	cssMaxApplies = 200000
+	// cssMaxBezierY bounds the cubic-bezier y control points, which may
+	// overshoot [0,1] but not by orders of magnitude.
+	cssMaxBezierY = 1e3
 )
 
 var (
@@ -38,10 +52,16 @@ type cssFrame struct {
 
 type cssDecl struct{ prop, value string }
 
+// cssRule is one selector's animation declarations; order is its position in
+// the sheet and decides the cascade within a specificity.
 type cssRule struct {
-	kind  byte // 't' tag, '.' class, '#' id
-	name  string
+	order int
 	decls []cssDecl
+}
+
+// cssIndex finds the rules that can match an element by its tag, classes and id.
+type cssIndex struct {
+	tag, class, id map[string][]cssRule
 }
 
 // cssAnim is one element's resolved animation properties.
@@ -123,7 +143,13 @@ func cssBlocks(s string) [][2]string {
 	}
 }
 
-func (d *svgDoc) styleText() string {
+// cssAnimDecls returns the animation declarations of body, the only ones that
+// matter for element resolution.
+func cssAnimDecls(body string) []cssDecl {
+	return slices.DeleteFunc(cssDecls(body), func(dc cssDecl) bool { return !strings.HasPrefix(dc.prop, "animation") })
+}
+
+func (d *svgDoc) styleText() (string, bool) {
 	var b strings.Builder
 	for i, t := range d.toks {
 		if t.kind != tokStart || d.local(i) != "style" {
@@ -131,43 +157,86 @@ func (d *svgDoc) styleText() string {
 		}
 		for j := i + 1; j < t.end; j++ {
 			b.WriteString(d.toks[j].text)
+			if b.Len() > cssMaxStyleBytes {
+				return "", false
+			}
 		}
 		b.WriteByte('\n')
 	}
-	return cssCommentRe.ReplaceAllString(b.String(), "")
+	return cssCommentRe.ReplaceAllString(b.String(), ""), true
 }
 
-func cssParseSheet(css string) (map[string][]cssFrame, []cssRule) {
+func cssParseSheet(css string) (map[string][]cssFrame, *cssIndex, bool) {
 	keyframes := map[string][]cssFrame{}
-	var rules []cssRule
+	idx := &cssIndex{tag: map[string][]cssRule{}, class: map[string][]cssRule{}, id: map[string][]cssRule{}}
+	n := 0
 	for _, blk := range cssBlocks(css) {
 		prelude, body := blk[0], blk[1]
-		switch {
-		case strings.HasPrefix(prelude, "@"):
+		if strings.HasPrefix(prelude, "@") {
 			f := strings.Fields(prelude)
-			if len(f) == 2 && (f[0] == "@keyframes" || f[0] == "@-webkit-keyframes") {
-				keyframes[f[1]] = cssParseKeyframes(body)
+			if len(f) != 2 || f[0] != "@keyframes" && f[0] != "@-webkit-keyframes" {
+				continue
 			}
-		default:
-			decls := cssDecls(body)
-			for sel := range strings.SplitSeq(prelude, ",") {
-				sel = strings.TrimSpace(sel)
-				switch {
-				case cssTagRe.MatchString(sel):
-					rules = append(rules, cssRule{'t', sel, decls})
-				case cssClassIDRe.MatchString(sel):
-					rules = append(rules, cssRule{sel[0], sel[1:], decls})
+			frames, ok := cssParseKeyframes(body)
+			if !ok {
+				return nil, nil, false
+			}
+			keyframes[f[1]] = frames
+			continue
+		}
+		decls := cssAnimDecls(body)
+		for sel := range strings.SplitSeq(prelude, ",") {
+			sel = strings.TrimSpace(sel)
+			var dst map[string][]cssRule
+			name := sel
+			switch {
+			case cssTagRe.MatchString(sel):
+				dst = idx.tag
+			case cssClassIDRe.MatchString(sel):
+				dst, name = idx.class, sel[1:]
+				if sel[0] == '#' {
+					dst = idx.id
 				}
+			default:
+				continue
 			}
+			if len(decls) == 0 {
+				continue
+			}
+			if n++; n > cssMaxRules {
+				return nil, nil, false
+			}
+			dst[name] = append(dst[name], cssRule{n, decls})
 		}
 	}
-	return keyframes, rules
+	return keyframes, idx, true
 }
 
-func cssParseKeyframes(body string) []cssFrame {
+// cssPropKind classifies the properties keyframes can animate.
+func cssPropKind(prop string) (smilKind, bool) {
+	switch {
+	case prop == "transform":
+		return smilTransform, true
+	case smilColorAttrs[prop]:
+		return smilColor, true
+	}
+	return smilNum, smilNumericAttrs[prop]
+}
+
+func cssParseKeyframes(body string) ([]cssFrame, bool) {
 	byPos := map[float64]map[string]string{}
 	for _, blk := range cssBlocks(body) {
-		for sel := range strings.SplitSeq(blk[0], ",") {
+		sels := strings.Split(blk[0], ",")
+		if len(sels) > cssMaxKeyframeSelectors {
+			return nil, false
+		}
+		var decls []cssDecl
+		for _, dc := range cssDecls(blk[1]) {
+			if _, ok := cssPropKind(dc.prop); ok {
+				decls = append(decls, dc)
+			}
+		}
+		for _, sel := range sels {
 			var pos float64
 			switch sel = strings.ToLower(strings.TrimSpace(sel)); sel {
 			case "from":
@@ -185,9 +254,12 @@ func cssParseKeyframes(body string) []cssFrame {
 				pos = v / 100
 			}
 			if byPos[pos] == nil {
+				if len(byPos) >= smilMaxValues {
+					return nil, false
+				}
 				byPos[pos] = map[string]string{}
 			}
-			for _, dc := range cssDecls(blk[1]) {
+			for _, dc := range decls {
 				byPos[pos][dc.prop] = dc.value
 			}
 		}
@@ -197,7 +269,7 @@ func cssParseKeyframes(body string) []cssFrame {
 		frames = append(frames, cssFrame{pos, decls})
 	}
 	sort.Slice(frames, func(i, j int) bool { return frames[i].pos < frames[j].pos })
-	return frames
+	return frames, true
 }
 
 func cssParseTime(s string) (float64, bool) {
@@ -209,7 +281,7 @@ func cssParseTime(s string) (float64, bool) {
 	if m[2] == "s" {
 		v *= 1000
 	}
-	return v, err == nil
+	return v, err == nil && smilBounded(v)
 }
 
 func cssParseTiming(s string) ([4]float64, bool) {
@@ -221,7 +293,8 @@ func cssParseTiming(s string) ([4]float64, bool) {
 		return [4]float64{}, false
 	}
 	f, ok := smilParseComponents(m[1])
-	if !ok || len(f) != 4 || f[0] < 0 || f[0] > 1 || f[2] < 0 || f[2] > 1 {
+	if !ok || len(f) != 4 || f[0] < 0 || f[0] > 1 || f[2] < 0 || f[2] > 1 ||
+		math.Abs(f[1]) > cssMaxBezierY || math.Abs(f[3]) > cssMaxBezierY {
 		return [4]float64{}, false
 	}
 	return [4]float64{f[0], f[1], f[2], f[3]}, true
@@ -281,7 +354,7 @@ func (a *cssAnim) apply(dc cssDecl) {
 	v := strings.ToLower(dc.value)
 	switch dc.prop {
 	case "animation":
-		a.shorthand(v)
+		a.shorthand(dc.value)
 	case "animation-name":
 		a.name = dc.value
 	case "animation-duration":
@@ -303,11 +376,13 @@ func (a *cssAnim) apply(dc cssDecl) {
 }
 
 // shorthand resets every longhand, then assigns each token by kind: the first
-// time is the duration, the second the delay.
+// time is the duration, the second the delay. Keywords match case-insensitively;
+// the animation name keeps its case, which keyframe lookup is sensitive to.
 func (a *cssAnim) shorthand(v string) {
 	*a = cssNewAnim()
 	times := 0
-	for _, tok := range cssSplitTop(v, func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }) {
+	for _, raw := range cssSplitTop(v, func(c byte) bool { return c == ' ' || c == '\t' || c == '\n' || c == '\r' }) {
+		tok := strings.ToLower(raw)
 		switch _, isTiming := cssParseTiming(tok); {
 		case cssTimeRe.MatchString(tok):
 			if times++; times == 1 {
@@ -327,7 +402,7 @@ func (a *cssAnim) shorthand(v string) {
 			a.setFill(tok)
 		case tok == "paused" || tok == "running":
 		case a.name == "":
-			a.name = tok
+			a.name = raw
 		default:
 			a.bad = true
 		}
@@ -457,44 +532,75 @@ type cssStop struct {
 	v   smilVal
 }
 
-// cssPropTrack builds the keyframe stops of one property and returns a value
-// function over the eased, directed iteration progress.
-func (d *svgDoc) cssPropTrack(tgt int, prop string, frames []cssFrame, timing [4]float64) (func(p float64) string, bool) {
-	kind := smilNum
-	switch {
-	case prop == "transform":
-		kind = smilTransform
-	case smilColorAttrs[prop]:
-		kind = smilColor
-	case !smilNumericAttrs[prop]:
-		return nil, false
-	}
-	parse := func(s string) (smilVal, bool) {
-		switch kind {
-		case smilTransform:
+// cssPropStops is one keyframes property's stops, which depend on the
+// keyframes alone and so are built once per name rather than per element.
+type cssPropStops struct {
+	prop  string
+	kind  smilKind
+	stops []cssStop
+	ok    bool
+}
+
+func cssValueParser(kind smilKind) func(string) (smilVal, bool) {
+	switch kind {
+	case smilTransform:
+		return func(s string) (smilVal, bool) {
 			t, ok := cssParseTfm(s)
 			return smilVal{f: t.f, raw: t.sig}, ok
-		case smilColor:
-			return smilParseColor(s)
-		case smilNum:
 		}
-		return smilParseNum(s)
+	case smilColor:
+		return smilParseColor
+	case smilNum:
 	}
-	var stops []cssStop
+	return smilParseNum
+}
+
+// cssKeyframeStops builds the stop list of every property the frames set,
+// sorted by property. A property whose values don't parse or don't share a
+// transform function sequence is marked !ok but kept, so it still counts as a
+// candidate track.
+func cssKeyframeStops(frames []cssFrame) []cssPropStops {
+	props := map[string]bool{}
 	for _, fr := range frames {
-		raw, has := fr.decls[prop]
-		if !has {
-			continue
+		for p := range fr.decls {
+			props[p] = true
 		}
-		v, ok := parse(raw)
-		if !ok || kind == smilTransform && len(stops) > 0 && stops[0].v.raw != v.raw {
-			return nil, false
-		}
-		stops = append(stops, cssStop{fr.pos, v})
 	}
-	if len(stops) == 0 || len(stops) > smilMaxValues {
+	names := make([]string, 0, len(props))
+	for p := range props {
+		names = append(names, p)
+	}
+	sort.Strings(names)
+	out := make([]cssPropStops, 0, len(names))
+	for _, prop := range names {
+		kind, _ := cssPropKind(prop)
+		parse := cssValueParser(kind)
+		ps := cssPropStops{prop: prop, kind: kind, ok: true}
+		for _, fr := range frames {
+			raw, has := fr.decls[prop]
+			if !has {
+				continue
+			}
+			v, ok := parse(raw)
+			if !ok || kind == smilTransform && len(ps.stops) > 0 && ps.stops[0].v.raw != v.raw {
+				ps.ok = false
+				break
+			}
+			ps.stops = append(ps.stops, cssStop{fr.pos, v})
+		}
+		out = append(out, ps)
+	}
+	return out
+}
+
+// cssPropTrack completes one property's stops with the element's base value
+// and returns a value function over the eased, directed iteration progress.
+func (d *svgDoc) cssPropTrack(tgt int, ps cssPropStops, timing [4]float64) (func(p float64) string, bool) {
+	if !ps.ok {
 		return nil, false
 	}
+	kind, prop := ps.kind, ps.prop
+	parse := cssValueParser(kind)
 	baseRaw, has := d.attr(tgt, prop)
 	if !has {
 		baseRaw = smilBaseDefaults[prop]
@@ -504,16 +610,18 @@ func (d *svgDoc) cssPropTrack(tgt int, prop string, frames []cssFrame, timing [4
 	}
 	base, baseOK := parse(baseRaw)
 	if kind == smilTransform {
-		id := cssTfm{stops[0].v.raw, stops[0].v.f}.identity()
+		id := cssTfm{ps.stops[0].v.raw, ps.stops[0].v.f}.identity()
 		base, baseOK = smilVal{f: id.f, raw: id.sig}, true
 	}
-	if stops[0].pos > 0 {
-		first := stops[0].v
+	stops := make([]cssStop, 0, len(ps.stops)+2)
+	if ps.stops[0].pos > 0 {
+		first := ps.stops[0].v
 		if baseOK {
 			first = base
 		}
-		stops = append([]cssStop{{0, first}}, stops...)
+		stops = append(stops, cssStop{0, first})
 	}
+	stops = append(stops, ps.stops...)
 	if last := stops[len(stops)-1]; last.pos < 1 {
 		end := last.v
 		if baseOK {
@@ -548,37 +656,44 @@ func (d *svgDoc) cssPropTrack(tgt int, prop string, frames []cssFrame, timing [4
 }
 
 func collectCSS(d *svgDoc) ([]animTrack, []int, bool) {
-	keyframes, rules := cssParseSheet(d.styleText())
+	css, ok := d.styleText()
+	if !ok {
+		return nil, nil, false
+	}
+	keyframes, idx, ok := cssParseSheet(css)
+	if !ok {
+		return nil, nil, false
+	}
+	res := cssResolver{idx: idx, memo: map[string]cssAnim{}, budget: cssMaxApplies}
+	stopsByName := map[string][]cssPropStops{}
 	var tracks []animTrack
+	candidates := 0
 	for i, t := range d.toks {
 		if t.kind != tokStart || d.isD2Edge(i) {
 			continue
 		}
-		a := d.cssAnimFor(i, rules)
+		a, ok := res.resolve(d, i)
+		if !ok {
+			return nil, nil, false
+		}
 		frames := keyframes[a.name]
-		if a.bad || a.name == "" || len(frames) == 0 || a.durMS <= 0 || a.durMS > smilMaxDurMS {
+		if a.bad || a.name == "" || len(frames) == 0 || a.durMS < smilMinDurMS || a.durMS > smilMaxDurMS {
 			continue
 		}
-		props := map[string]bool{}
-		for _, fr := range frames {
-			for p := range fr.decls {
-				props[p] = true
+		sets, built := stopsByName[a.name]
+		if !built {
+			sets = cssKeyframeStops(frames)
+			stopsByName[a.name] = sets
+		}
+		for _, ps := range sets {
+			if candidates++; candidates > smilMaxAnims {
+				return nil, nil, false
 			}
-		}
-		names := make([]string, 0, len(props))
-		for p := range props {
-			names = append(names, p)
-		}
-		sort.Strings(names)
-		for _, prop := range names {
-			value, ok := d.cssPropTrack(i, prop, frames, a.timing)
+			value, ok := d.cssPropTrack(i, ps, a.timing)
 			if !ok {
 				continue
 			}
-			if len(tracks) >= smilMaxAnims {
-				return nil, nil, false
-			}
-			tracks = append(tracks, animTrack{target: i, attr: prop, style: !cssAttrProps[prop], periodMS: a.periodMS(), at: func(tMS float64) (string, bool) {
+			tracks = append(tracks, animTrack{target: i, attr: ps.prop, style: !cssAttrProps[ps.prop], periodMS: a.periodMS(), at: func(tMS float64) (string, bool) {
 				p, active := a.progress(tMS)
 				if !active {
 					return "", false
@@ -590,37 +705,61 @@ func collectCSS(d *svgDoc) ([]animTrack, []int, bool) {
 	return tracks, nil, true
 }
 
-// cssAnimFor resolves element i's animation properties: rules by specificity
-// (tag, class, id) in source order, then the inline style.
-func (d *svgDoc) cssAnimFor(i int, rules []cssRule) cssAnim {
-	a := cssNewAnim()
+// cssResolver resolves each element's animation properties through the rule
+// index, reusing the result for elements that match the same rules.
+type cssResolver struct {
+	idx    *cssIndex
+	memo   map[string]cssAnim
+	budget int
+}
+
+// resolve applies the matching rules by specificity (tag, class, id) in source
+// order, then the inline style. ok is false once the document has cost more
+// declaration applications than cssMaxApplies.
+func (r *cssResolver) resolve(d *svgDoc, i int) (cssAnim, bool) {
+	refs := slices.Clone(r.idx.tag[d.local(i)])
+	n := len(refs)
 	class, _ := d.attr(i, "class")
-	classes := strings.Fields(class)
-	id, _ := d.attr(i, "id")
-	for _, kind := range []byte{'t', '.', '#'} {
-		for _, r := range rules {
-			if r.kind != kind || !d.cssMatches(i, r, classes, id) {
-				continue
-			}
-			for _, dc := range r.decls {
-				a.apply(dc)
-			}
-		}
+	for c := range strings.FieldsSeq(class) {
+		refs = append(refs, r.idx.class[c]...)
 	}
-	if style, ok := d.attr(i, "style"); ok {
-		for _, dc := range cssDecls(style) {
+	slices.SortFunc(refs[n:], func(a, b cssRule) int { return cmp.Compare(a.order, b.order) })
+	refs = append(refs[:n], slices.CompactFunc(refs[n:], func(a, b cssRule) bool { return a.order == b.order })...)
+	id, _ := d.attr(i, "id")
+	refs = append(refs, r.idx.id[id]...)
+	style, hasStyle := d.attr(i, "style")
+	if len(refs) == 0 && !hasStyle {
+		return cssNewAnim(), true
+	}
+
+	key := make([]byte, 0, 4*len(refs)+1+len(style))
+	for _, rl := range refs {
+		key = strconv.AppendInt(key, int64(rl.order), 10)
+		key = append(key, ',')
+	}
+	key = append(append(key, '|'), style...)
+	if a, ok := r.memo[string(key)]; ok {
+		return a, true
+	}
+
+	a := cssNewAnim()
+	for _, rl := range refs {
+		if r.budget -= len(rl.decls); r.budget < 0 {
+			return a, false
+		}
+		for _, dc := range rl.decls {
 			a.apply(dc)
 		}
 	}
-	return a
-}
-
-func (d *svgDoc) cssMatches(i int, r cssRule, classes []string, id string) bool {
-	switch r.kind {
-	case 't':
-		return d.local(i) == r.name
-	case '.':
-		return slices.Contains(classes, r.name)
+	if hasStyle {
+		decls := cssAnimDecls(style)
+		if r.budget -= len(decls); r.budget < 0 {
+			return a, false
+		}
+		for _, dc := range decls {
+			a.apply(dc)
+		}
 	}
-	return id == r.name
+	r.memo[string(key)] = a
+	return a, true
 }

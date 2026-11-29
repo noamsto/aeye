@@ -205,7 +205,10 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 		return nil
 	}
 	blob, plan := encodeAnim(frames, mode == animFull)
-	plan.GapMS = min(max(int(math.Round(float64(animLoopMS(data))/float64(n))), 20), 1000)
+	plan.GapMS = animGapMS
+	if loop := smilLoopMS(data); loop > 0 {
+		plan.GapMS = min(max(int(math.Round(float64(loop)/float64(n))), 20), 1500)
+	}
 	base := filepath.Join(os.TempDir(), fmt.Sprintf("%s-%d-%.4f_%.4f_%.4f_%.4f-%dx%d-%d-%d",
 		stem, key.mtime, crop.x0, crop.y0, crop.x1, crop.y1, boxW, boxH, n, mode))
 	root := writePix(base+"-root.rgba", frames[0].Pix)

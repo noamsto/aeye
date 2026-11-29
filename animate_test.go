@@ -182,7 +182,7 @@ func animateDoc(durs ...string) []byte {
 	return smilDoc("", b.String())
 }
 
-func TestAnimLoopMS(t *testing.T) {
+func TestSmilLoopMS(t *testing.T) {
 	d2, err := compileD2SVG("a -> b: {style.animated: true}", "")
 	if err != nil {
 		t.Fatal(err)
@@ -198,22 +198,16 @@ func TestAnimLoopMS(t *testing.T) {
 		{"same", animateDoc("1.5s", "1500ms"), 1500},
 		{"over cap uses longest", animateDoc("5s", "7s", "11s"), 11000},
 		{"css alternate doubles", css, 4000},
-		{"static", []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), animFrameMax * animGapMS},
-		{"hooks only", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><path class="aeye-flow" d="M0 0L5 5"/></svg>`), 1200},
-		{"D2 only", d2, 1200},
+		{"static", []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), 0},
+		{"hooks only", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><path class="aeye-flow" d="M0 0L5 5"/></svg>`), 0},
+		{"D2 only", d2, 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := animLoopMS(c.svg); got != c.want {
-				t.Errorf("animLoopMS = %d, want %d", got, c.want)
+			if got := smilLoopMS(c.svg); got != c.want {
+				t.Errorf("smilLoopMS = %d, want %d", got, c.want)
 			}
 		})
-	}
-	if got := smilLoopMS(animateDoc("2s", "3s")); got != 6000 {
-		t.Errorf("smilLoopMS = %d, want 6000", got)
-	}
-	if got := smilLoopMS(d2); got != 0 {
-		t.Errorf("smilLoopMS(D2 only) = %d, want 0", got)
 	}
 }
 

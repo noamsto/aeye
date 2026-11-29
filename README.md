@@ -188,12 +188,13 @@ CSS `@keyframes` driven by `animation` (shorthand or longhands) on tag, `.class`
 or `#id` selectors and inline `style`. The loop is the LCM of the animation
 durations, capped at 12 s (beyond the cap it is the longest duration and
 shorter animations jump at the wrap). `aeye-*` hooks and D2 edges complete one
-cycle per loop. The frame gap is the loop length divided by the frame count, so
-a 2 s animation plays at about 167 ms per frame, and a box big enough to cut
-the frame count below 12 plays slower: the 1.2 s hook loop gets a longer gap.
+cycle per loop at a fixed 100 ms per frame. Only standard animations scale the
+frame gap: it is their loop length divided by the frame count (at most 1.5 s),
+so a 2 s animation plays at about 167 ms per frame and a box big enough to cut
+the frame count below 12 stretches the gap to keep the loop length.
 Anything unsupported (`<animateMotion>`, spline or paced timing, other
 selectors) stays at its static first state, as does a pathological file (over
-4 MiB, over 256 animations, malformed XML).
+4 MiB, over 256 animations, over 64 KiB of CSS, malformed XML).
 
 ### Rendering a diagram without the carousel
 

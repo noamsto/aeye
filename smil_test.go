@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -213,4 +216,110 @@ func TestSmilToOnlyTransformStartsAtIdentity(t *testing.T) {
 			t.Errorf("%s: transform = %q, want %q", typ, got, want)
 		}
 	}
+}
+
+func TestSmilUnparseableBeginStaysStatic(t *testing.T) {
+	for _, begin := range []string{"click", "indefinite", "a.end", "mouseover", "0s;2s", "", "a.begin+1s"} {
+		for name, body := range map[string]string{
+			"animate": `<animate attributeName="opacity" from="0" to="1" dur="2s" repeatCount="indefinite" begin="` + begin + `"/>`,
+			"set":     `<set attributeName="fill" to="red" begin="` + begin + `"/>`,
+		} {
+			t.Run(name+" "+begin, func(t *testing.T) {
+				in := smilDoc("", body)
+				if smilAnimates(in) {
+					t.Error("smilAnimates = true")
+				}
+				if !bytes.Equal(smilSample(in, 1000), in) {
+					t.Error("smilSample changed the input")
+				}
+			})
+		}
+	}
+}
+
+func TestSmilNonFiniteStaysStatic(t *testing.T) {
+	cases := map[string][]byte{
+		"values":          smilDoc("", `<animate attributeName="opacity" values="-1e308;1e308" dur="2s" repeatCount="indefinite"/>`),
+		"by":              smilDoc("", `<animate attributeName="x" from="1e308" by="1e308" dur="2s" repeatCount="indefinite"/>`),
+		"transform":       smilDoc("", `<animateTransform attributeName="transform" type="translate" from="-1e308 0" to="1e308 0" dur="2s" repeatCount="indefinite"/>`),
+		"rgb":             smilDoc("", `<animate attributeName="fill" from="rgb(-1e308,0,0)" to="rgb(1e308,0,0)" dur="2s" repeatCount="indefinite"/>`),
+		"css value":       cssDoc(`@keyframes k { from { opacity: -1e308 } to { opacity: 1e308 } } #r { animation: k 2s infinite }`, ""),
+		"css transform":   cssDoc(`@keyframes k { from { transform: translate(-1e308px, 0) } to { transform: translate(1e308px, 0) } } #r { animation: k 2s infinite }`, ""),
+		"css huge bezier": cssDoc(`@keyframes k { from { opacity: 0 } to { opacity: 1 } } #r { animation: k 2s cubic-bezier(0, -1e308, 1, 1e308) infinite }`, ""),
+	}
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			for _, tMS := range []float64{0, 500, 1000, 1999} {
+				out := smilSample(in, tMS)
+				if s := string(out); strings.Contains(s, "NaN") || strings.Contains(s, "Inf") {
+					t.Fatalf("t=%v: non-finite number in output: %s", tMS, s)
+				}
+				if !bytes.Equal(out, in) {
+					t.Fatalf("t=%v: want static input back, got %s", tMS, out)
+				}
+			}
+		})
+	}
+	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if got := smilFmtNum(v); got != "0" {
+			t.Errorf("smilFmtNum(%v) = %q, want 0", v, got)
+		}
+	}
+}
+
+func TestSmilPlanIsParsedOncePerSVG(t *testing.T) {
+	in := smilDoc("", `<animate attributeName="opacity" from="0" to="1" dur="2s" repeatCount="indefinite"/>`)
+	first := smilPlanFor(in)
+	if first.doc == nil {
+		t.Fatal("plan has no doc")
+	}
+	if again := smilPlanFor(bytes.Clone(in)); again != first {
+		t.Error("an identical SVG re-parsed instead of reusing the cached plan")
+	}
+	smilAnimates(in)
+	smilLoopMS(in)
+	smilFrame(in, 3, 12)
+	if again := smilPlanFor(in); again != first {
+		t.Error("smilAnimates/smilLoopMS/smilFrame re-parsed")
+	}
+	if other := smilPlanFor(smilDoc("", `<animate attributeName="opacity" from="1" to="0" dur="3s"/>`)); other == first {
+		t.Error("a different SVG shared a plan")
+	}
+	if first.loop != 2000 {
+		t.Errorf("plan loop = %d, want 2000", first.loop)
+	}
+}
+
+func TestSmilPlanCacheIsBounded(t *testing.T) {
+	first := smilPlanFor(smilDoc("", `<animate attributeName="opacity" from="0" to="1" dur="1s"/>`))
+	for i := 2; i < 2+4*smilPlanCacheSize; i++ {
+		smilPlanFor(smilDoc("", `<animate attributeName="opacity" from="0" to="1" dur="`+strconv.Itoa(i)+`s"/>`))
+	}
+	smilPlans.Lock()
+	n := len(smilPlans.entries)
+	smilPlans.Unlock()
+	if n > smilPlanCacheSize {
+		t.Errorf("cache holds %d plans, want at most %d", n, smilPlanCacheSize)
+	}
+	if again := smilPlanFor(smilDoc("", `<animate attributeName="opacity" from="0" to="1" dur="1s"/>`)); again == first {
+		t.Error("oldest plan was not evicted")
+	}
+}
+
+func TestSmilFramesConcurrent(t *testing.T) {
+	in := smilDoc("", `<animate attributeName="opacity" from="0" to="1" dur="2s" repeatCount="indefinite"/>`+
+		`<animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="3s" repeatCount="indefinite"/>`)
+	want := make([][]byte, 12)
+	for k := range want {
+		want[k] = smilFrame(in, k, 12)
+	}
+	var wg sync.WaitGroup
+	for k := range 48 {
+		wg.Go(func() {
+			if got := smilFrame(bytes.Clone(in), k%12, 12); !bytes.Equal(got, want[k%12]) {
+				t.Errorf("frame %d differs under concurrency", k%12)
+			}
+		})
+	}
+	wg.Wait()
 }

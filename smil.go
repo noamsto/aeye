@@ -3,11 +3,14 @@ package main
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
 	"encoding/xml"
 	"errors"
 	"io"
 	"math"
+	"slices"
 	"strings"
+	"sync"
 )
 
 // Caps for untrusted SVG; anything beyond them leaves the document static.
@@ -17,8 +20,10 @@ const (
 	smilMaxDepth  = 64
 	smilMaxAnims  = 256
 	smilMaxValues = 64
+	smilMinDurMS  = 1
 	smilMaxDurMS  = 3600 * 1000
 	smilMaxLoopMS = 12000
+	smilMaxNum    = 1e9 // bound on parsed numbers, so interpolation can't overflow
 )
 
 type svgTokKind uint8
@@ -168,49 +173,91 @@ func (d *svgDoc) isD2Edge(i int) bool {
 	return strings.Contains(" "+c+" ", " animated-connection ")
 }
 
-// smilPlan parses svg and collects its usable animations. It returns a nil
-// doc when nothing applies, so callers keep the input bytes.
-func smilPlan(svg []byte) (*svgDoc, []animTrack, []int) {
+// smilPlanned is the parsed form of one SVG. doc is nil when nothing applies,
+// so callers keep the input bytes. Tracks are read-only after construction:
+// frames render from several goroutines.
+type smilPlanned struct {
+	doc    *svgDoc
+	tracks []animTrack
+	drop   []int
+	loop   int // smilLoopOf(tracks)
+}
+
+const smilPlanCacheSize = 4
+
+type smilPlanEntry struct {
+	key  [sha256.Size]byte
+	plan *smilPlanned
+}
+
+// smilPlans keeps the last few plans, newest first, so the checks, the loop
+// length and every frame of one SVG share a single parse. The lock is held
+// across a parse so concurrent frames wait for it instead of repeating it.
+var smilPlans struct {
+	sync.Mutex
+	entries []smilPlanEntry
+}
+
+// smilPlanFor returns svg's plan from the cache, building it on a miss.
+func smilPlanFor(svg []byte) *smilPlanned {
 	if !bytes.Contains(svg, []byte("animate")) && !bytes.Contains(svg, []byte("<set")) &&
 		!bytes.Contains(svg, []byte("animation")) {
-		return nil, nil, nil
+		return &smilPlanned{}
 	}
-	d, ok := parseSVGDoc(svg)
+	key := sha256.Sum256(svg)
+	smilPlans.Lock()
+	defer smilPlans.Unlock()
+	for _, e := range smilPlans.entries {
+		if e.key == key {
+			return e.plan
+		}
+	}
+	plan := smilBuildPlan(svg)
+	smilPlans.entries = slices.Insert(smilPlans.entries, 0, smilPlanEntry{key, plan})
+	if len(smilPlans.entries) > smilPlanCacheSize {
+		smilPlans.entries = smilPlans.entries[:smilPlanCacheSize]
+	}
+	return plan
+}
+
+// smilBuildPlan parses svg and collects its usable animations.
+func smilBuildPlan(svg []byte) *smilPlanned {
+	// The document keeps slices of its source, and the cache outlives the caller's buffer.
+	d, ok := parseSVGDoc(bytes.Clone(svg))
 	if !ok {
-		return nil, nil, nil
+		return &smilPlanned{}
 	}
 	var tracks []animTrack
 	var drop []int
 	for _, collect := range animCollectors {
 		ts, dr, ok := collect(d)
 		if !ok {
-			return nil, nil, nil
+			return &smilPlanned{}
 		}
 		tracks = append(tracks, ts...)
 		drop = append(drop, dr...)
 	}
 	if len(tracks) == 0 || len(tracks) > smilMaxAnims {
-		return nil, nil, nil
+		return &smilPlanned{}
 	}
-	return d, tracks, drop
+	return &smilPlanned{d, tracks, drop, smilLoopOf(tracks)}
 }
 
 // smilAnimates reports whether svg carries at least one standard animation
 // that smilSample can evaluate.
 func smilAnimates(svg []byte) bool {
-	d, _, _ := smilPlan(svg)
-	return d != nil
+	return smilPlanFor(svg).doc != nil
 }
 
 // smilSample evaluates every supported SMIL animation at tMS, writes the
 // results as static attributes and drops the animation elements. It returns
 // svg itself when nothing applies.
 func smilSample(svg []byte, tMS float64) []byte {
-	d, tracks, drop := smilPlan(svg)
-	if d == nil {
+	p := smilPlanFor(svg)
+	if p.doc == nil {
 		return svg
 	}
-	return d.render(tracks, drop, tMS)
+	return p.doc.render(p.tracks, p.drop, tMS)
 }
 
 // smilLoopOf is the LCM of the distinct cycle durations, or the longest one
@@ -249,20 +296,19 @@ func gcd(a, b int) int {
 // smilLoopMS is the loop length in ms of svg's standard animations, 0 when it
 // has none with a duration.
 func smilLoopMS(svg []byte) int {
-	_, tracks, _ := smilPlan(svg)
-	return smilLoopOf(tracks)
+	return smilPlanFor(svg).loop
 }
 
 // smilFrame samples loop frame k of n, defaulting the loop length to
 // animLoopDefaultMS when no animation has a duration. It returns svg itself
 // when nothing applies.
 func smilFrame(svg []byte, k, n int) []byte {
-	d, tracks, drop := smilPlan(svg)
-	if d == nil {
+	p := smilPlanFor(svg)
+	if p.doc == nil {
 		return svg
 	}
-	loop := cmp.Or(smilLoopOf(tracks), animLoopDefaultMS)
-	return d.render(tracks, drop, float64(k)/float64(n)*float64(loop))
+	loop := cmp.Or(p.loop, animLoopDefaultMS)
+	return p.doc.render(p.tracks, p.drop, float64(k)/float64(n)*float64(loop))
 }
 
 type animWrite struct {

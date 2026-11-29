@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.0](https://github.com/noamsto/aeye/compare/v1.13.0...v1.14.0) (2026-11-29)
+
+
+### Features
+
+* **cursor:** install capture hooks through a hookyard manifest ([#426](https://github.com/noamsto/aeye/issues/426)) ([c1ac3da](https://github.com/noamsto/aeye/commit/c1ac3dabf356ca41d0e54c8cdefd3f950c15737a))
+
 ## [1.13.0](https://github.com/noamsto/aeye/compare/v1.12.1...v1.13.0) (2026-11-29)
 
 

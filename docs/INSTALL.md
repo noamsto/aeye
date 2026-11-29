@@ -131,16 +131,25 @@ for the Codex plugin is not done yet). -->
 
 ### Cursor Agent
 
-Run in a shell (not inside Cursor). Installs hooks into `~/.cursor/hooks.json`
-and symlinks the skills:
+Capture registers through [hookyard](https://github.com/noamsto/hookyard) from
+the manifest `adapters/cursor/hookyard.json`. On Nix, import
+`aeye.homeModules.default` beside hookyard's module (it contributes the
+manifest to `programs.hookyard.manifests` and links the skills). Without Nix,
+use the hookyard release binary:
 
 ```bash
-<path-to-aeye>/adapters/cursor/install.sh
+sed "s|/ADAPTER_DIR|<path-to-aeye>/adapters/cursor|" <path-to-aeye>/adapters/cursor/hookyard.json > ~/.config/aeye-cursor-hookyard.json
+hookyard install --manifest ~/.config/aeye-cursor-hookyard.json
 ```
 
-Needs `jq` on PATH. Override the Cursor config home with `AEYE_CURSOR_HOME`
-(default `$HOME/.cursor`). The install is idempotent — re-running replaces
-prior aeye hook entries and refreshes the skill symlinks.
+Pass every manifest on the machine to the one `hookyard install` (repeat
+`--manifest`): a separate run strips the previous run's rows.
+
+Then link the skills and, if you used the old `install.sh`, remove its hook
+entries once — see
+[`adapters/cursor/README.md`](../adapters/cursor/README.md#install).
+Cursor skips hooks in untrusted workspaces; `hookyard doctor` reports whether
+they will run. Needs `jq` on PATH.
 
 Requires the binaries from Step 1 (`aeye`, `tmux-claude-images`) and, for
 diagrams, `resvg` on PATH (`aeye` embeds the d2 compiler and runs

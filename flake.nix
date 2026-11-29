@@ -14,6 +14,34 @@
 
       systems = ["x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin"];
 
+      # Home Manager module for the Cursor adapter. The hookyard manifest is
+      # contributed only when hookyard's own module is imported (aeye never
+      # runs `hookyard install` and does not take hookyard as an input); the
+      # skills are linked either way. The checked-in manifest holds a
+      # /ADAPTER_DIR placeholder because hookyard needs absolute exec paths
+      # that exist at activation, which only the store path can supply.
+      flake.homeModules.default = {
+        lib,
+        pkgs,
+        options,
+        ...
+      }: let
+        adapter = ./adapters/cursor;
+        manifest = pkgs.writeText "aeye-cursor-hookyard.json" (
+          builtins.replaceStrings ["/ADAPTER_DIR"] ["${adapter}"] (builtins.readFile ./adapters/cursor/hookyard.json)
+        );
+      in {
+        config = lib.mkMerge [
+          (lib.optionalAttrs (options ? programs && options.programs ? hookyard) {
+            programs.hookyard.manifests = [manifest];
+          })
+          {
+            home.file.".cursor/skills/aeye-diagrams".source = "${adapter}/skills/diagrams";
+            home.file.".cursor/skills/aeye-image-gallery".source = "${adapter}/skills/image-gallery";
+          }
+        ];
+      };
+
       perSystem = {
         config,
         pkgs,

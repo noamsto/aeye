@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# The Cursor adapter vendors its own copy of adapters/core/ (install.sh points
-# hooks at absolute paths under adapters/cursor/ — see adapters/cursor/scripts/core/).
+# The Cursor adapter vendors its own copy of adapters/core/ (the hookyard manifest points
+# handlers at absolute paths under adapters/cursor/ — see adapters/cursor/scripts/core/).
 # These tests fail loudly on drift so a change to core/ doesn't silently go
 # stale in the vendored copy; run `just sync-cursor-core` to resync.
 

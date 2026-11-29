@@ -35,8 +35,8 @@ func svgAnimates(svg []byte) bool {
 }
 
 // animFrameSVG returns loop frame k of n, with standard animations sampled at
-// k/n of their loop. k is reduced mod n first so frame n
-// is byte-identical to frame 0, which makes the loop seamless.
+// k/n of their loop. k is reduced mod n first so frame n is byte-identical to
+// frame 0, which makes the loop seamless.
 func animFrameSVG(svg []byte, k, n int) []byte {
 	k %= n
 	svg = smilFrame(svg, k, n)

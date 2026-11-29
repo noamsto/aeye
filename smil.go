@@ -180,7 +180,7 @@ type smilPlanned struct {
 	doc    *svgDoc
 	tracks []animTrack
 	drop   []int
-	loop   int // smilLoopOf(tracks)
+	loop   int
 }
 
 const smilPlanCacheSize = 4

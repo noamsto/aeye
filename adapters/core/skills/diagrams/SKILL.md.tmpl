@@ -113,17 +113,9 @@ db -> client: response
 
 ## Non-D2 producers
 
-Hand a finished SVG over with `aeye publish-diagram <state-dir>/images/diagrams/src/<name>.svg`
-(`.png` also works, without vector zoom). Animation classes:
-
-- `aeye-flow` on a path or its group: dots flow along the path direction.
-- `aeye-pulse` on a shape: opacity pulse.
-- `aeye-glow` on a shape: soft brighten.
-
-The file is shown as-is in light and dark themes (no theme, palette or contrast
-pass), so give it an opaque background. The producer's inline `style` beats
-these rules. Text without a `font-family` renders in the diagram font
-(`AEYE_D2_FONT`).
+Hand-made SVGs (including SMIL and CSS animation) go through
+`aeye publish-diagram`; `references/non-d2-producers.md` has the animation
+classes, loop rules and theme caveats.
 
 ## What goes in a node
 
@@ -208,6 +200,8 @@ Each sits in `references/` beside this file; open it when its trigger fires.
 - `references/github-embedding.md` — shipping a diagram in a README, PR body, or
   issue as a committed light/dark SVG pair. Open when a diagram must outlive the
   carousel.
+- `references/non-d2-producers.md` — hand-made SVG and animation classes, loop
+  timing and the theme caveat. Open when publishing a non-D2 SVG.
 
 ## Requirements
 

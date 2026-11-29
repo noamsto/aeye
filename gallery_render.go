@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -599,14 +600,15 @@ func animStop(id int) string {
 // since the root is frame 1.
 func animationStore(id int, s *animSet, cols, rows int) []string {
 	apcs := []string{transmitVirtualRaw(id, s.Root, s.Plan.W, s.Plan.H, cols, rows)}
+	gap := cmp.Or(s.Plan.GapMS, animGapMS)
 	for i, f := range s.Plan.Frames {
 		for j, r := range f.Rects {
 			if j == 0 {
-				apcs = append(apcs, animNewFrame(id, r, s.Blob, f.Full, animGapMS))
+				apcs = append(apcs, animNewFrame(id, r, s.Blob, f.Full, gap))
 			} else {
 				apcs = append(apcs, animEditFrame(id, i+2, r, s.Blob))
 			}
 		}
 	}
-	return append(apcs, animStartLoop(id, animGapMS))
+	return append(apcs, animStartLoop(id, gap))
 }

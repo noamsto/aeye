@@ -173,3 +173,103 @@ func TestAnimFrameSVG_ClassHooks(t *testing.T) {
 		t.Error("aeye-flowing must not match")
 	}
 }
+
+func animateDoc(durs ...string) []byte {
+	var b strings.Builder
+	for _, d := range durs {
+		b.WriteString(`<animate attributeName="opacity" from="0" to="1" dur="` + d + `" repeatCount="indefinite"/>`)
+	}
+	return smilDoc("", b.String())
+}
+
+func TestSmilLoopMS(t *testing.T) {
+	d2, err := compileD2SVG("a -> b: {style.animated: true}", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := cssDoc(cssFade+` #r { animation: fade 2s linear infinite alternate }`, "")
+	cases := []struct {
+		name string
+		svg  []byte
+		want int
+	}{
+		{"single", animateDoc("2s"), 2000},
+		{"lcm", animateDoc("2s", "3s"), 6000},
+		{"same", animateDoc("1.5s", "1500ms"), 1500},
+		{"over cap uses longest", animateDoc("5s", "7s", "11s"), 11000},
+		{"css alternate doubles", css, 4000},
+		{"static", []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`), 0},
+		{"hooks only", []byte(`<svg xmlns="http://www.w3.org/2000/svg"><path class="aeye-flow" d="M0 0L5 5"/></svg>`), 0},
+		{"D2 only", d2, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := smilLoopMS(c.svg); got != c.want {
+				t.Errorf("smilLoopMS = %d, want %d", got, c.want)
+			}
+		})
+	}
+}
+
+func TestAnimFrameSVGStandardAnimation(t *testing.T) {
+	svg := animateDoc("2s")
+	if !svgAnimates(svg) {
+		t.Fatal("svgAnimates = false for SMIL")
+	}
+	const n = 12
+	f0 := animFrameSVG(svg, 0, n)
+	if !bytes.Equal(animFrameSVG(svg, n, n), f0) {
+		t.Error("frame n != frame 0")
+	}
+	f1 := animFrameSVG(svg, 1, n)
+	if bytes.Equal(f1, f0) {
+		t.Error("frame 1 == frame 0")
+	}
+	if got := smilAttr(t, f1, "r", "opacity"); got != "0.0833" {
+		t.Errorf("frame 1 opacity = %q, want 0.0833", got)
+	}
+}
+
+func TestAnimFrameSVGMixedHookAndAnimate(t *testing.T) {
+	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"><path class="aeye-flow" d="M0 0L5 5"/>` +
+		`<rect id="r" width="1" height="1"><animate attributeName="opacity" from="0" to="1" dur="1200ms" repeatCount="indefinite"/></rect></svg>`)
+	out := animFrameSVG(svg, 6, 12)
+	if !bytes.Contains(out, []byte("stroke-dashoffset: -6.0000")) {
+		t.Errorf("hook offset missing:\n%s", out)
+	}
+	if got := smilAttr(t, out, "r", "opacity"); got != "0.5" {
+		t.Errorf("opacity = %q, want 0.5", got)
+	}
+}
+
+func TestAnimFrameSVGD2EdgeWithAnimate(t *testing.T) {
+	d2, err := compileD2SVG("a -> b: {style.animated: true}", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svg := bytes.Replace(d2, []byte("</svg>"), []byte(`<rect id="r" width="1" height="1"><animate attributeName="opacity" from="0" to="1" dur="1200ms" repeatCount="indefinite"/></rect></svg>`), 1)
+	f0, f3 := animFrameSVG(svg, 0, 12), animFrameSVG(svg, 3, 12)
+	edge := func(s []byte) string {
+		for _, tag := range animPathTagRe.FindAll(s, -1) {
+			if animEdgeRe.Match(tag) {
+				return string(animOffsetRe.Find(tag))
+			}
+		}
+		return ""
+	}
+	if edge(f0) == edge(f3) {
+		t.Errorf("D2 dashoffset did not shift: %q", edge(f3))
+	}
+	if got := smilAttr(t, f3, "r", "opacity"); got != "0.25" {
+		t.Errorf("opacity = %q, want 0.25", got)
+	}
+}
+
+func TestAnimFrameSVGStaticByteIdentical(t *testing.T) {
+	svg := []byte("<svg xmlns='http://www.w3.org/2000/svg'><circle r='3'/><text>a &amp; b</text></svg>")
+	for k := range 12 {
+		if !bytes.Equal(animFrameSVG(svg, k, 12), svg) {
+			t.Fatalf("frame %d changed a static SVG", k)
+		}
+	}
+}

@@ -25,6 +25,7 @@ type animFrame struct {
 // animPlan.Frames[i] is loop frame i+1; frame 0 is the root and not listed.
 type animPlan struct {
 	W, H   int
+	GapMS  int // per-frame gap in ms; 0 means animGapMS
 	Frames []animFrame
 }
 

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/noamsto/aeye/compare/v1.12.1...v1.13.0) (2026-11-29)
+
+
+### Features
+
+* play SMIL and CSS keyframe SVG animations as kitty frames ([#423](https://github.com/noamsto/aeye/issues/423)) ([99089e1](https://github.com/noamsto/aeye/commit/99089e1bd2f3d280170a39a620426a9757f54bf8))
+
 ## [1.12.1](https://github.com/noamsto/aeye/compare/v1.12.0...v1.12.1) (2026-11-24)
 
 

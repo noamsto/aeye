@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -255,7 +256,7 @@ func cssDocBody(style, body string) []byte {
 	return []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><style><![CDATA[` + style + `]]></style>` + body + `</svg>`)
 }
 
-func TestCSSHostileSheetsStayStaticAndFast(t *testing.T) {
+func cssHostileDocs() map[string][]byte {
 	positions := func(n int) string {
 		var b strings.Builder
 		for i := range n {
@@ -281,7 +282,7 @@ func TestCSSHostileSheetsStayStaticAndFast(t *testing.T) {
 	for i := range 100000 {
 		fmt.Fprintf(&stops, "%g%% { opacity: 0 }", float64(i)/1000)
 	}
-	cases := map[string][]byte{
+	return map[string][]byte{
 		"selector list x declarations": cssDocBody(`@keyframes k { `+positions(3000)+` { `+decls(3000)+` } } .a { animation: k 2s }`,
 			strings.Repeat(`<g class="a"/>`, 5000)),
 		"300k selector list": cssDocBody(cssFade+strings.Repeat(".a,", 300000)+` .a { animation: fade 2s }`,
@@ -295,7 +296,10 @@ func TestCSSHostileSheetsStayStaticAndFast(t *testing.T) {
 		"oversized style": cssDocBody(cssFade+` .a { animation: fade 2s }`+"/*"+strings.Repeat("x", 70<<10)+"*/",
 			`<rect class="a"/>`),
 	}
-	for name, in := range cases {
+}
+
+func TestCSSHostileSheetsStayStaticAndFast(t *testing.T) {
+	for name, in := range cssHostileDocs() {
 		t.Run(name, func(t *testing.T) {
 			start := time.Now()
 			animates := svgAnimates(in)
@@ -349,5 +353,87 @@ func TestCSSBadTimingValuesStayStatic(t *testing.T) {
 				t.Error("must stay static")
 			}
 		})
+	}
+}
+
+const smilFadeIn = `<rect id="s" width="5" height="5"><animate attributeName="opacity" from="0" to="1" dur="2s" repeatCount="indefinite"/></rect>`
+
+func TestCSSHostileSheetKeepsSMIL(t *testing.T) {
+	for name, hostile := range cssHostileDocs() {
+		t.Run(name, func(t *testing.T) {
+			in := bytes.Replace(hostile, []byte("</svg>"), []byte(smilFadeIn+"</svg>"), 1)
+			start := time.Now()
+			out := smilSample(in, 500)
+			if d := time.Since(start); d > time.Second {
+				t.Errorf("took %v", d)
+			}
+			if got := smilAttr(t, out, "s", "opacity"); got != "0.25" {
+				t.Errorf("SMIL opacity = %q, want 0.25", got)
+			}
+		})
+	}
+}
+
+func TestCSSCapsKeepSMILAndValidCSS(t *testing.T) {
+	var steps strings.Builder
+	for i := range 101 {
+		fmt.Fprintf(&steps, "%d%% { opacity: 0 }", i)
+	}
+	t.Run("oversized font-face style", func(t *testing.T) {
+		in := cssDocBody(`@font-face { src: url(data:font/woff2;base64,`+strings.Repeat("A", 70<<10)+`) }`, smilFadeIn)
+		if got := smilAttr(t, smilSample(in, 500), "s", "opacity"); got != "0.25" {
+			t.Errorf("SMIL opacity = %q, want 0.25", got)
+		}
+	})
+	t.Run("unused 101-step keyframes", func(t *testing.T) {
+		in := cssDocBody(`@keyframes big { `+steps.String()+` }`, smilFadeIn)
+		if got := smilAttr(t, smilSample(in, 500), "s", "opacity"); got != "0.25" {
+			t.Errorf("SMIL opacity = %q, want 0.25", got)
+		}
+	})
+	t.Run("over-limit keyframes keep the others", func(t *testing.T) {
+		in := cssDocBody(`@keyframes big { `+steps.String()+` } `+cssFade+` #r { animation: fade 2s linear infinite }`, `<rect id="r"/>`)
+		if got := cssOpacity(t, in, 1000); got != 0.5 {
+			t.Errorf("opacity = %v, want 0.5", got)
+		}
+	})
+	t.Run("over-limit keyframes drop an earlier same-name sheet", func(t *testing.T) {
+		in := cssDocBody(cssFade+` @keyframes fade { `+steps.String()+` } #r { animation: fade 2s linear infinite }`, `<rect id="r"/>`)
+		if svgAnimates(in) {
+			t.Error("svgAnimates = true, want the later over-limit definition to win and drop the name")
+		}
+	})
+}
+
+func TestCSSRepeatedClassTokensStayBounded(t *testing.T) {
+	var rules strings.Builder
+	for range 256 {
+		rules.WriteString(`.a { animation: fade 2s linear infinite }`)
+	}
+	in := cssDocBody(cssFade+rules.String(), `<rect id="r" class="`+strings.Repeat("a ", 100000)+`"/>`)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	start := time.Now()
+	plan := smilBuildPlan(in)
+	elapsed := time.Since(start)
+	runtime.ReadMemStats(&after)
+	if elapsed > time.Second {
+		t.Errorf("took %v", elapsed)
+	}
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 64<<20 {
+		t.Errorf("allocated %d MiB", alloc>>20)
+	}
+	if plan.doc == nil {
+		t.Error("the repeated class must still animate")
+	}
+}
+
+func TestCSSUnanimatablePropsDontCountAsCandidates(t *testing.T) {
+	// The unparseable properties fail cssPropTrack on every element; only the
+	// opacity tracks (100 < smilMaxAnims) are real.
+	const keyframes = `@keyframes k { from { opacity: 0; x: a; y: a; cx: a; cy: a; r: a; width: a; height: a } to { opacity: 1; x: b; y: b; cx: b; cy: b; r: b; width: b; height: b } }`
+	in := cssDocBody(keyframes+` .a { animation: k 2s linear infinite }`, strings.Repeat(`<rect class="a"/>`, 100))
+	if !svgAnimates(in) {
+		t.Error("document went static")
 	}
 }

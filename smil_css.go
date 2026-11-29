@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Caps for untrusted CSS; anything beyond them leaves the document static.
+// Caps for untrusted CSS; a sheet beyond them is ignored, leaving SMIL animations intact.
 const (
 	cssMaxStyleBytes        = 64 << 10
 	cssMaxRules             = 256
@@ -179,7 +179,9 @@ func cssParseSheet(css string) (map[string][]cssFrame, *cssIndex, bool) {
 			}
 			frames, ok := cssParseKeyframes(body)
 			if !ok {
-				return nil, nil, false
+				// Browsers use the last definition, so an earlier one must not survive.
+				delete(keyframes, f[1])
+				continue
 			}
 			keyframes[f[1]] = frames
 			continue
@@ -655,14 +657,16 @@ func (d *svgDoc) cssPropTrack(tgt int, ps cssPropStops, timing [4]float64) (func
 	}, true
 }
 
+// collectCSS skips the whole stylesheet, never the document, when a cap is hit,
+// so SMIL animations alongside hostile CSS keep playing.
 func collectCSS(d *svgDoc) ([]animTrack, []int, bool) {
 	css, ok := d.styleText()
 	if !ok {
-		return nil, nil, false
+		return nil, nil, true
 	}
 	keyframes, idx, ok := cssParseSheet(css)
 	if !ok {
-		return nil, nil, false
+		return nil, nil, true
 	}
 	res := cssResolver{idx: idx, memo: map[string]cssAnim{}, budget: cssMaxApplies}
 	stopsByName := map[string][]cssPropStops{}
@@ -674,7 +678,7 @@ func collectCSS(d *svgDoc) ([]animTrack, []int, bool) {
 		}
 		a, ok := res.resolve(d, i)
 		if !ok {
-			return nil, nil, false
+			return nil, nil, true
 		}
 		frames := keyframes[a.name]
 		if a.bad || a.name == "" || len(frames) == 0 || a.durMS < smilMinDurMS || a.durMS > smilMaxDurMS {
@@ -686,12 +690,12 @@ func collectCSS(d *svgDoc) ([]animTrack, []int, bool) {
 			stopsByName[a.name] = sets
 		}
 		for _, ps := range sets {
-			if candidates++; candidates > smilMaxAnims {
-				return nil, nil, false
-			}
 			value, ok := d.cssPropTrack(i, ps, a.timing)
 			if !ok {
 				continue
+			}
+			if candidates++; candidates > smilMaxAnims {
+				return nil, nil, true
 			}
 			tracks = append(tracks, animTrack{target: i, attr: ps.prop, style: !cssAttrProps[ps.prop], periodMS: a.periodMS(), at: func(tMS float64) (string, bool) {
 				p, active := a.progress(tMS)
@@ -719,11 +723,19 @@ type cssResolver struct {
 func (r *cssResolver) resolve(d *svgDoc, i int) (cssAnim, bool) {
 	var byClass []cssRule
 	class, _ := d.attr(i, "class")
+	// A repeated token must not repeat its bucket: that is quadratic in the attribute length.
+	var seen map[string]bool
 	for c := range strings.FieldsSeq(class) {
+		if seen[c] {
+			continue
+		}
+		if seen == nil {
+			seen = map[string]bool{}
+		}
+		seen[c] = true
 		byClass = append(byClass, r.idx.class[c]...)
 	}
 	slices.SortFunc(byClass, func(a, b cssRule) int { return cmp.Compare(a.order, b.order) })
-	byClass = slices.CompactFunc(byClass, func(a, b cssRule) bool { return a.order == b.order })
 	refs := slices.Concat(r.idx.tag[d.local(i)], byClass)
 	id, _ := d.attr(i, "id")
 	refs = append(refs, r.idx.id[id]...)

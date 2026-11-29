@@ -46,6 +46,7 @@ paths that exist, so the template's `/ADAPTER_DIR` placeholder is replaced:
 sed "s|/ADAPTER_DIR|$PWD/adapters/cursor|" adapters/cursor/hookyard.json > ~/.config/aeye-cursor-hookyard.json
 hookyard validate --manifest ~/.config/aeye-cursor-hookyard.json
 hookyard install --manifest ~/.config/aeye-cursor-hookyard.json
+mkdir -p ~/.cursor/skills
 ln -sfn "$PWD/adapters/cursor/skills/diagrams" ~/.cursor/skills/aeye-diagrams
 ln -sfn "$PWD/adapters/cursor/skills/image-gallery" ~/.cursor/skills/aeye-image-gallery
 ```
@@ -63,22 +64,28 @@ them.
 hookyard caps `timeout_ms` at 4300 ms, below the 15/30/60 s the old installer
 used. `session-backfill.sh` (a ~20 s transcript rebuild with no verdict to
 give) runs in the `fire_and_forget` lane; the others finish well inside the
-cap, including `diagrams.sh` (about 0.35 s per theme render), which stays in
-the verdict lane because it returns failure advice to the agent.
+cap, including `diagrams.sh` (about 0.35 s per theme render, two themes per
+`.d2` file written by the call), which stays in the verdict lane because it
+returns failure advice to the agent. A single call that writes many diagrams
+can overrun the cap; hookyard then abandons that render.
 
 ### Migrating from `install.sh`
 
 Earlier versions registered the session hooks with an `install.sh` script. Its
 entries in `~/.cursor/hooks.json` would fire alongside hookyard's, so remove
 them once, before enabling hookyard. This drops exactly the entries whose
-command contains `/adapters/cursor/scripts/` and leaves every other hook
+command ends in one of aeye's five script paths (`/adapters/cursor/scripts/{diagram-guidance,session-reset,session-backfill,images,diagrams}.sh`) and leaves every other hook
 untouched:
 
 ```bash
 cp ~/.cursor/hooks.json ~/.cursor/hooks.json.bak
-jq '.hooks |= with_entries(.value |= if type == "array" then map(select((.command | type) != "string" or (.command | contains("/adapters/cursor/scripts/") | not))) else . end)' \
+jq '.hooks |= with_entries(.value |= if type == "array" then map(select((.command | type) != "string" or (.command | test("/adapters/cursor/scripts/(diagram-guidance|session-reset|session-backfill|images|diagrams)\\.sh$") | not))) else . end)' \
   ~/.cursor/hooks.json.bak > ~/.cursor/hooks.json
 ```
+
+If you registered aeye's post-tool capture (`images.sh` / `diagrams.sh`) in
+your own hookyard manifest, remove those rows: this manifest now declares
+them, and both would run.
 
 On Nix, also remove the old skill symlinks so Home Manager can take them
 over: `rm ~/.cursor/skills/aeye-diagrams ~/.cursor/skills/aeye-image-gallery`.

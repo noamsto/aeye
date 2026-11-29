@@ -104,6 +104,9 @@ sed "s|/ADAPTER_DIR|<path-to-aeye>/adapters/cursor|" <path-to-aeye>/adapters/cur
 hookyard install --manifest ~/.config/aeye-cursor-hookyard.json
 ```
 
+Pass every manifest on the machine to the one `hookyard install` (repeat
+`--manifest`): a separate run strips the previous run's rows.
+
 Upgrading from `install.sh`, trust and skills: see
 [`adapters/cursor/README.md`](adapters/cursor/README.md#install).
 

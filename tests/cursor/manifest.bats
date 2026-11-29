@@ -18,11 +18,13 @@ setup() {
 }
 
 @test "every exec resolves to an executable handler once rendered" {
-	while IFS= read -r exec_path; do
+	mapfile -t execs < <(jq -r '.handlers[].exec' "$MANIFEST")
+	[ "${#execs[@]}" -eq 5 ]
+	for exec_path in "${execs[@]}"; do
 		rendered="${exec_path/\/ADAPTER_DIR/$ADAPTER_DIR}"
 		[[ $rendered == /* ]]
 		[ -x "$rendered" ]
-	done < <(jq -r '.handlers[].exec' "$MANIFEST")
+	done
 }
 
 @test "long-running backfill uses the fire_and_forget lane without a timeout" {
@@ -55,7 +57,7 @@ setup() {
 }
 
 # The legacy cleanup documented in adapters/cursor/README.md.
-legacy_cleanup='.hooks |= with_entries(.value |= if type == "array" then map(select((.command | type) != "string" or (.command | contains("/adapters/cursor/scripts/") | not))) else . end)'
+legacy_cleanup='.hooks |= with_entries(.value |= if type == "array" then map(select((.command | type) != "string" or (.command | test("/adapters/cursor/scripts/(diagram-guidance|session-reset|session-backfill|images|diagrams)\\.sh$") | not))) else . end)'
 
 @test "legacy cleanup removes only aeye entries" {
 	f="$BATS_TEST_TMPDIR/hooks.json"
@@ -65,10 +67,11 @@ legacy_cleanup='.hooks |= with_entries(.value |= if type == "array" then map(sel
     {"command":"/home/u/aeye/adapters/cursor/scripts/diagram-guidance.sh","timeout":15},
     {"command":"/home/u/aeye/adapters/cursor/scripts/session-backfill.sh","timeout":30},
     {"command":"/x/hookyard route --registered-for cursor"},
+    {"command":"/home/u/dispatcher/adapters/cursor/scripts/dispatch-notify.sh"},
     {"command":"cat > /tmp/keep.json"}],
   "postToolUse":[{"command":"/home/u/other/scripts/x.sh"}]}}
 EOF
 	run jq -c "$legacy_cleanup" "$f"
 	[ "$status" -eq 0 ]
-	[ "$output" = '{"version":1,"customKey":true,"hooks":{"sessionStart":[{"command":"/x/hookyard route --registered-for cursor"},{"command":"cat > /tmp/keep.json"}],"postToolUse":[{"command":"/home/u/other/scripts/x.sh"}]}}' ]
+	[ "$output" = '{"version":1,"customKey":true,"hooks":{"sessionStart":[{"command":"/x/hookyard route --registered-for cursor"},{"command":"/home/u/dispatcher/adapters/cursor/scripts/dispatch-notify.sh"},{"command":"cat > /tmp/keep.json"}],"postToolUse":[{"command":"/home/u/other/scripts/x.sh"}]}}' ]
 }

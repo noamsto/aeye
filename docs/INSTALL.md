@@ -142,9 +142,12 @@ sed "s|/ADAPTER_DIR|<path-to-aeye>/adapters/cursor|" <path-to-aeye>/adapters/cur
 hookyard install --manifest ~/.config/aeye-cursor-hookyard.json
 ```
 
+Pass every manifest on the machine to the one `hookyard install` (repeat
+`--manifest`): a separate run strips the previous run's rows.
+
 Then link the skills and, if you used the old `install.sh`, remove its hook
 entries once — see
-[`adapters/cursor/README.md`](../adapters/cursor/README.md#migrating-from-installsh).
+[`adapters/cursor/README.md`](../adapters/cursor/README.md#install).
 Cursor skips hooks in untrusted workspaces; `hookyard doctor` reports whether
 they will run. Needs `jq` on PATH.
 

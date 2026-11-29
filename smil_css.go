@@ -3,6 +3,7 @@ package main
 import (
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -149,7 +150,7 @@ func cssParseSheet(css string) (map[string][]cssFrame, []cssRule) {
 			}
 		default:
 			decls := cssDecls(body)
-			for _, sel := range strings.Split(prelude, ",") {
+			for sel := range strings.SplitSeq(prelude, ",") {
 				sel = strings.TrimSpace(sel)
 				switch {
 				case cssTagRe.MatchString(sel):
@@ -166,7 +167,7 @@ func cssParseSheet(css string) (map[string][]cssFrame, []cssRule) {
 func cssParseKeyframes(body string) []cssFrame {
 	byPos := map[float64]map[string]string{}
 	for _, blk := range cssBlocks(body) {
-		for _, sel := range strings.Split(blk[0], ",") {
+		for sel := range strings.SplitSeq(blk[0], ",") {
 			var pos float64
 			switch sel = strings.ToLower(strings.TrimSpace(sel)); sel {
 			case "from":
@@ -421,7 +422,7 @@ func cssParseTfm(s string) (cssTfm, bool) {
 
 func (t cssTfm) format(f []float64) string {
 	var parts []string
-	for _, name := range strings.Fields(t.sig) {
+	for name := range strings.FieldsSeq(t.sig) {
 		n := 2
 		if name == "rotate" {
 			n = 1
@@ -438,7 +439,7 @@ func (t cssTfm) format(f []float64) string {
 
 func (t cssTfm) identity() cssTfm {
 	f := make([]float64, 0, len(t.f))
-	for _, name := range strings.Fields(t.sig) {
+	for name := range strings.FieldsSeq(t.sig) {
 		switch name {
 		case "scale":
 			f = append(f, 1, 1)
@@ -475,6 +476,7 @@ func (d *svgDoc) cssPropTrack(tgt int, prop string, frames []cssFrame, timing [4
 			return smilVal{f: t.f, raw: t.sig}, ok
 		case smilColor:
 			return smilParseColor(s)
+		case smilNum:
 		}
 		return smilParseNum(s)
 	}
@@ -539,6 +541,7 @@ func (d *svgDoc) cssPropTrack(tgt int, prop string, frames []cssFrame, timing [4
 			return cssTfm{sig: sig}.format(f)
 		case smilColor:
 			return smilFormat(smilColor, "", smilVal{f: f})
+		case smilNum:
 		}
 		return smilFormat(smilNum, "", smilVal{f: f, unit: a.v.unit})
 	}, true
@@ -617,12 +620,7 @@ func (d *svgDoc) cssMatches(i int, r cssRule, classes []string, id string) bool 
 	case 't':
 		return d.local(i) == r.name
 	case '.':
-		for _, c := range classes {
-			if c == r.name {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(classes, r.name)
 	}
 	return id == r.name
 }

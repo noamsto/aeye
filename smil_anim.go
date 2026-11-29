@@ -280,7 +280,7 @@ func (d *svgDoc) smilTrack(i int) (animTrack, bool) {
 		return zero, false
 	}
 	for _, unsupported := range []string{"end", "min", "max", "restart", "accumulate"} {
-		if v, has := d.attr(i, unsupported); has && !(unsupported == "accumulate" && v == "none") {
+		if v, has := d.attr(i, unsupported); has && (unsupported != "accumulate" || v != "none") {
 			return zero, false
 		}
 	}

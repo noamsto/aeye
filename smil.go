@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/xml"
+	"errors"
 	"io"
 	"math"
 	"strings"
@@ -83,7 +84,7 @@ func parseSVGDoc(src []byte) (*svgDoc, bool) {
 	var prev int64
 	for {
 		tok, err := dec.RawToken()
-		if err == io.EOF {
+		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil || len(d.toks) >= smilMaxTokens {
@@ -131,8 +132,8 @@ func parseSVGDoc(src []byte) (*svgDoc, bool) {
 
 func (d *svgDoc) local(i int) string {
 	n := d.toks[i].name
-	if j := strings.IndexByte(n, ':'); j >= 0 {
-		return n[j+1:]
+	if _, after, ok := strings.Cut(n, ":"); ok {
+		return after
 	}
 	return n
 }

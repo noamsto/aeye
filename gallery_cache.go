@@ -159,7 +159,7 @@ func writePNGEnc(out string, img image.Image, fallback string, encode func(io.Wr
 		os.Remove(tmp.Name()) //nolint:errcheck,gosec // best-effort temp cleanup
 		return fallback
 	}
-	if err := os.Rename(tmp.Name(), out); err != nil {
+	if err := os.Rename(tmp.Name(), out); err != nil { //nolint:gosec // out is a cache path this package derived, the tmp sibling is ours
 		os.Remove(tmp.Name()) //nolint:errcheck,gosec // best-effort temp cleanup
 		return fallback
 	}
@@ -217,7 +217,7 @@ func writePix(out string, pix []byte) string {
 		os.Remove(tmp.Name()) //nolint:errcheck,gosec // best-effort temp cleanup
 		return ""
 	}
-	if err := os.Rename(tmp.Name(), out); err != nil {
+	if err := os.Rename(tmp.Name(), out); err != nil { //nolint:gosec // out is a cache path this package derived, the tmp sibling is ours
 		os.Remove(tmp.Name()) //nolint:errcheck,gosec // best-effort temp cleanup
 		return ""
 	}

@@ -11,7 +11,7 @@ import (
 
 const (
 	animFrameMax      = 12  // frames per loop (n is lowered by the RGBA budget, never raised)
-	animFrameMin      = 8   // below this the budget says "stay static"
+	animFrameMin      = 8   // below this the frames are rendered smaller
 	animGapMS         = 100 // per-frame gap: 12 × 100 ms = 1.2 s loop
 	animLoopDefaultMS = animFrameMax * animGapMS
 	animFlowGap       = 12.0 // aeye-flow dot spacing, SVG user units

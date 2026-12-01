@@ -257,8 +257,8 @@ animation on the selected preview.
   viewer is hidden. An in-flight render is cancelled on the visible-to-hidden
   edge, on a selection change and on a framing change (pan/zoom); an unchanged
   framing is not restarted.
-- **Frame budget.** n = min(12, 96 MiB / box RGBA bytes); under 8 frames the
-  diagram stays static. The gap is 100 ms, so a 12-frame loop is 1.2 s.
+- **Frame budget.** n = min(12, 96 MiB / fitted-frame RGBA bytes); under 8 frames
+  the diagram renders 8 frames at a reduced resolution that kitty scales up. The gap is 100 ms, so a 12-frame loop is 1.2 s.
 
 ### Measured
 

@@ -149,21 +149,32 @@ func cachedAnimSet(vector string, key animSetKey) *animSet {
 
 // renderAnimFrames rasterizes every loop frame of the vector's crop window,
 // fits each to the box, and encodes them into a root + rect blob pair under
-// os.TempDir(). Returns nil when the box is too large to animate, on any
-// failure, or when ctx is cancelled.
+// os.TempDir(). A box over the RGBA budget is rendered at reduced resolution.
+// Returns nil on any failure or when ctx is cancelled.
 func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, boxH int, mode animMode) *animSet {
 	if mode == animOff || boxW <= 0 || boxH <= 0 {
-		return nil
-	}
-	n := animFrameCount(boxW, boxH)
-	if n == 0 {
-		tracef("anim render %s: %dx%d box is over the frame budget", vector, boxW, boxH)
 		return nil
 	}
 	fi, err := os.Stat(vector)
 	if err != nil {
 		tracef("anim render %s: %v", vector, err)
 		return nil
+	}
+	data, err := os.ReadFile(vector) //nolint:gosec // path is the user's own image/manifest file
+	if err != nil {
+		tracef("anim render %s: %v", vector, err)
+		return nil
+	}
+	fitW, fitH := animFitSize(data, crop, boxW, boxH)
+	n := animFrameCount(fitW, fitH)
+	if n == 0 {
+		// Over the budget even fitted (a zoomed crop fills its box): render
+		// animFrameMin frames at a lower resolution that kitty scales to the
+		// preview's cells, rather than leave the diagram static.
+		scale := math.Sqrt(float64(animBudgetBytes) / float64(animFrameMin*fitW*fitH*4))
+		boxW, boxH = max(1, int(float64(boxW)*scale)), max(1, int(float64(boxH)*scale))
+		n = animFrameMin
+		tracef("anim render %s: %dx%d frames are over the frame budget, rendering in a %dx%d box", vector, fitW, fitH, boxW, boxH)
 	}
 	key := animSetKey{fi.ModTime().UnixNano(), crop, boxW, boxH, n, mode}
 	if s := cachedAnimSet(vector, key); s != nil {
@@ -176,11 +187,6 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 	}
 	if ctx.Err() != nil {
 		tracef("anim render %s: cancelled", vector)
-		return nil
-	}
-	data, err := os.ReadFile(vector) //nolint:gosec // path is the user's own image/manifest file
-	if err != nil {
-		tracef("anim render %s: %v", vector, err)
 		return nil
 	}
 	// Own prefix so eviction never touches renderVector's aeye-vec- scratch. The
@@ -226,6 +232,25 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 	animSetCache.m[vector] = animSetEntry{key, set}
 	animSetCache.Unlock()
 	return set
+}
+
+// animFitSize is the size of a frame once resvg fits the crop window within the
+// box keeping its aspect, which is what the RGBA budget has to cover: a wide
+// diagram in a tall box fills only a slice of it. An unreadable size falls back
+// to the whole box.
+func animFitSize(svg []byte, crop cropFrac, boxW, boxH int) (w, h int) {
+	if !crop.isFull() {
+		var ok bool
+		if svg, ok = cropViewBox(svg, crop); !ok {
+			return boxW, boxH
+		}
+	}
+	sw, sh, err := svgSize(svg)
+	if err != nil {
+		return boxW, boxH
+	}
+	scale := min(float64(boxW)/sw, float64(boxH)/sh)
+	return max(1, int(math.Ceil(sw*scale))), max(1, int(math.Ceil(sh*scale)))
 }
 
 // rasterizeAnimFrames runs resvg for all n frames, at most min(4, NumCPU) at

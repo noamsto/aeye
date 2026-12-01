@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"image"
+	"io"
 )
 
 const (
@@ -103,8 +104,9 @@ func tileDiffers(base, cur *image.NRGBA, x0, y0, x1, y1 int) bool {
 
 // encodeAnim diffs every frame against frames[0] and packs the changed
 // rectangles' RGBA rows into one blob. A frame with too much change, or any
-// frame when forceFull is set, is stored whole.
-func encodeAnim(frames []*image.NRGBA, forceFull bool) (blob []byte, p animPlan) {
+// frame when forceFull is set, is stored whole. With single, a partial frame's
+// rects collapse into their bounding box so each frame is exactly one rect.
+func encodeAnim(frames []*image.NRGBA, forceFull, single bool) (blob []byte, p animPlan) {
 	b := frames[0].Bounds()
 	p = animPlan{W: b.Dx(), H: b.Dy(), Frames: make([]animFrame, len(frames)-1)}
 	type cut struct {
@@ -115,6 +117,13 @@ func encodeAnim(frames []*image.NRGBA, forceFull bool) (blob []byte, p animPlan)
 	size := 0
 	for i, cur := range frames[1:] {
 		rects := diffRects(frames[0], cur)
+		if single && len(rects) > 1 {
+			bound := rects[0]
+			for _, r := range rects[1:] {
+				bound = bound.Union(r)
+			}
+			rects = []image.Rectangle{bound}
+		}
 		area := 0
 		for _, r := range rects {
 			area += r.Dx() * r.Dy()
@@ -153,14 +162,15 @@ func encodeAnim(frames []*image.NRGBA, forceFull bool) (blob []byte, p animPlan)
 // of blob as its own, so a frame's O/S still delimits an inflatable chunk. The
 // returned plan has the compressed Off/Size; rect geometry stays the decoded one.
 func zlibWire(rootPix, blob []byte, plan animPlan) (rootZ, blobZ []byte, wirePlan animPlan) {
-	rootZ, blobZ = zlibBytes(nil, rootPix), []byte{}
+	zw, _ := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed) // level is valid, so err is nil
+	rootZ, blobZ = zlibStream(zw, nil, rootPix), []byte{}
 	wirePlan = plan
 	wirePlan.Frames = make([]animFrame, len(plan.Frames))
 	for i, f := range plan.Frames {
 		wirePlan.Frames[i] = animFrame{Full: f.Full, Rects: make([]animRect, len(f.Rects))}
 		for j, r := range f.Rects {
 			off := int64(len(blobZ))
-			blobZ = zlibBytes(blobZ, blob[r.Off:r.Off+r.Size])
+			blobZ = zlibStream(zw, blobZ, blob[r.Off:r.Off+r.Size])
 			r.Off, r.Size = off, int64(len(blobZ))-off
 			wirePlan.Frames[i].Rects[j] = r
 		}
@@ -168,11 +178,12 @@ func zlibWire(rootPix, blob []byte, plan animPlan) (rootZ, blobZ []byte, wirePla
 	return rootZ, blobZ, wirePlan
 }
 
-// zlibBytes appends src as one zlib stream to dst.
-func zlibBytes(dst, src []byte) []byte {
+// zlibStream appends src as one independent zlib stream to dst, reusing zw so
+// each rect doesn't allocate a fresh compressor.
+func zlibStream(zw *zlib.Writer, dst, src []byte) []byte {
 	buf := bytes.NewBuffer(dst)
-	zw, _ := zlib.NewWriterLevel(buf, zlib.BestSpeed) // level is valid, so err is nil
-	zw.Write(src)                                     //nolint:errcheck,gosec // bytes.Buffer writes cannot fail
-	zw.Close()                                        //nolint:errcheck,gosec // bytes.Buffer writes cannot fail
+	zw.Reset(buf)
+	zw.Write(src) //nolint:errcheck,gosec // bytes.Buffer writes cannot fail
+	zw.Close()    //nolint:errcheck,gosec // bytes.Buffer writes cannot fail
 	return buf.Bytes()
 }

@@ -62,12 +62,24 @@ func resetAnimCaches(t *testing.T) {
 // two fixtures differ in one small region.
 func writeAnimPNG(t *testing.T, path string, block bool) {
 	t.Helper()
+	var blocks []image.Rectangle
+	if block {
+		blocks = []image.Rectangle{image.Rect(8, 8, 16, 16)}
+	}
+	writeAnimBlocks(t, path, blocks)
+}
+
+// writeAnimBlocks writes the 40x30 white fixture with black blocks.
+func writeAnimBlocks(t *testing.T, path string, blocks []image.Rectangle) {
+	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 40, 30))
 	for y := range 30 {
 		for x := range 40 {
 			c := color.RGBA{255, 255, 255, 255}
-			if block && x >= 8 && x < 16 && y >= 8 && y < 16 {
-				c = color.RGBA{0, 0, 0, 255}
+			for _, b := range blocks {
+				if image.Pt(x, y).In(b) {
+					c = color.RGBA{0, 0, 0, 255}
+				}
 			}
 			img.SetRGBA(x, y, c)
 		}
@@ -581,6 +593,9 @@ func inflatedLen(t *testing.T, data []byte) int {
 
 func TestAnimBridgedPlays(t *testing.T) {
 	svg, _ := animStub(t)
+	// Two separated changed blocks: wire mode must still send one rect per frame.
+	writeAnimBlocks(t, filepath.Join(filepath.Dir(svg), "b.png"),
+		[]image.Rectangle{image.Rect(8, 8, 16, 16), image.Rect(32, 20, 40, 28)})
 	m, rec := newAnimModel(t, 1, svg, animPartial)
 	m.bridged = true
 
@@ -648,6 +663,66 @@ func TestAnimBridgedPlays(t *testing.T) {
 	}
 	if frames == 0 {
 		t.Errorf("animReadyMsg bytes carry no a=f frame APC: %q", got)
+	}
+	if frames != len(set.Plan.Frames) {
+		t.Errorf("%d a=f APCs for %d plan frames", frames, len(set.Plan.Frames))
+	}
+	for i, f := range set.Plan.Frames {
+		if len(f.Rects) != 1 {
+			t.Errorf("plan frame %d has %d rects, want 1", i, len(f.Rects))
+		}
+	}
+}
+
+// TestAnimBridgeFlipRestartsLoop: a loop attached in the local form is replaced
+// by the wire form once the tick sees the relay flip.
+func TestAnimBridgeFlipRestartsLoop(t *testing.T) {
+	t.Setenv("AEYE_BRIDGED", "")
+	svg, _ := animStub(t)
+	m, _ := newAnimModel(t, 1, svg, animPartial)
+	stubPaneVisible(t, true)
+	m.tick = &tickSnapshot{}
+	startLoop(t, m)
+	if m.anim.attached.wire {
+		t.Fatal("local loop attached as wire")
+	}
+
+	stubRelayTermName(t, "", true)
+	cmd := handleMsg(m, galleryTickMsg{})
+	if cmd == nil {
+		t.Fatal("tick after the flip returned no cmds")
+	}
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok {
+		t.Fatal("flip tick did not batch the tick and the vector render")
+	}
+	// The tick cmd may poll or return a tick; run every child concurrently and
+	// take the vector render.
+	msgs := make(chan tea.Msg, len(batch))
+	for _, c := range batch {
+		go func() { msgs <- c() }()
+	}
+	var ready vectorReadyMsg
+	timeout := time.After(10 * time.Second)
+	for !ok || ready.vector == "" {
+		select {
+		case msg := <-msgs:
+			ready, ok = msg.(vectorReadyMsg)
+		case <-timeout:
+			t.Fatal("flip tick kicked no vector render")
+		}
+	}
+	acmd := handleMsg(m, ready)
+	if acmd == nil {
+		t.Fatal("vectorReadyMsg after the flip kicked no animation render")
+	}
+	amsg, ok := acmd().(animReadyMsg)
+	if !ok || amsg.set == nil || !amsg.set.Wire {
+		t.Fatalf("anim cmd msg = %#v, want a Wire set", amsg)
+	}
+	handleMsg(m, amsg)
+	if !m.anim.attached.wire {
+		t.Errorf("attached = %+v, want the wire form", m.anim.attached)
 	}
 }
 

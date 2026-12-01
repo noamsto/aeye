@@ -216,7 +216,7 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 		tracef("anim render %s: crop fits the box at zero size", vector)
 		return nil
 	}
-	blob, plan := encodeAnim(frames, mode == animFull)
+	blob, plan := encodeAnim(frames, mode == animFull, wire)
 	plan.GapMS = animGapMS
 	if loop := smilLoopMS(data); loop > 0 {
 		plan.GapMS = min(max(int(math.Round(float64(loop)/float64(n))), 20), 1500)

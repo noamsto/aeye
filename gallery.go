@@ -1137,8 +1137,10 @@ func (m galleryModel) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// rather than per pan frame: relayTermName runs a tmux subprocess, and
 		// this tick already fires at a fixed 1.5s cadence off the hot path.
 		_, relayed := relayTermName()
+		flipped := false
 		if want := bridgedPolicy(relayed); want != m.bridged {
 			m.bridged = want
+			flipped = true
 			tracef("bridged policy -> %v (relay=%v)", m.bridged, relayed)
 		}
 		// Anything stored while the pane was off screen was dropped by tmux, and a
@@ -1169,6 +1171,11 @@ func (m galleryModel) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			tracef("reload manifest mtime changed")
 			m.reload()
 			return m, tea.Batch(galleryTickCmd(m.tick, m.pane), m.kickVector(), m.schedulePaint())
+		}
+		if flipped {
+			// The attached loop is in the other form and its animKey now differs,
+			// so the next vectorReadyMsg re-stores and re-kicks the animation.
+			return m, tea.Batch(galleryTickCmd(m.tick, m.pane), m.kickVector())
 		}
 		return m, galleryTickCmd(m.tick, m.pane)
 	case updateTickMsg:

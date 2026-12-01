@@ -75,7 +75,7 @@ func TestEncodeAnimPartial(t *testing.T) {
 	animPoke(f1, image.Pt(20, 5))
 	f2 := animClone(f0)
 
-	blob, p := encodeAnim([]*image.NRGBA{f0, f1, f2}, false)
+	blob, p := encodeAnim([]*image.NRGBA{f0, f1, f2}, false, false)
 	if p.W != 64 || p.H != 48 || len(p.Frames) != 2 {
 		t.Fatalf("plan = %+v", p)
 	}
@@ -111,6 +111,36 @@ func TestEncodeAnimPartial(t *testing.T) {
 	}
 }
 
+func TestEncodeAnimSingleRect(t *testing.T) {
+	f0 := animTestImage(64, 48)
+	f1 := animClone(f0)
+	animPoke(f1, image.Pt(2, 2), image.Pt(20, 20))
+
+	blob, p := encodeAnim([]*image.NRGBA{f0, f1}, false, true)
+	fr := p.Frames[0]
+	if fr.Full || len(fr.Rects) != 1 {
+		t.Fatalf("frame = %+v, want one partial rect", fr)
+	}
+	r := fr.Rects[0]
+	if r.X != 0 || r.Y != 0 || r.W != 32 || r.H != 32 || r.Size != int64(32*32*4) {
+		t.Fatalf("rect = %+v, want bounding box 0,0 32x32", r)
+	}
+	got := animClone(f0)
+	for y := range r.H {
+		o := got.PixOffset(r.X, r.Y+y)
+		copy(got.Pix[o:o+r.W*4], blob[r.Off+int64(y*r.W*4):r.Off+int64((y+1)*r.W*4)])
+	}
+	if !bytes.Equal(got.Pix, f1.Pix) {
+		t.Fatal("composing the rect onto the root does not reproduce the frame")
+	}
+
+	// A bounding box over half the frame falls back to a full frame.
+	f2 := animClone(f0)
+	animPoke(f2, image.Pt(2, 2), image.Pt(60, 44))
+	_, p = encodeAnim([]*image.NRGBA{f0, f2}, false, true)
+	assertFullFrame(t, p.Frames[0], 64, 48)
+}
+
 func TestEncodeAnimFullFallback(t *testing.T) {
 	f0 := animTestImage(64, 48)
 
@@ -121,7 +151,7 @@ func TestEncodeAnimFullFallback(t *testing.T) {
 		pts = append(pts, image.Pt(i%4*16+1, i/4*16+1))
 	}
 	animPoke(big, pts...)
-	_, p := encodeAnim([]*image.NRGBA{f0, big}, false)
+	_, p := encodeAnim([]*image.NRGBA{f0, big}, false, false)
 	assertFullFrame(t, p.Frames[0], 64, 48)
 
 	// More than animMaxRects disjoint tiles, well under half the area.
@@ -135,12 +165,12 @@ func TestEncodeAnimFullFallback(t *testing.T) {
 		}
 	}
 	animPoke(many, pts...)
-	_, p = encodeAnim([]*image.NRGBA{g0, many}, false)
+	_, p = encodeAnim([]*image.NRGBA{g0, many}, false, false)
 	assertFullFrame(t, p.Frames[0], w, h)
 
 	small := animClone(f0)
 	animPoke(small, image.Pt(1, 1))
-	_, p = encodeAnim([]*image.NRGBA{f0, small, small}, true)
+	_, p = encodeAnim([]*image.NRGBA{f0, small, small}, true, false)
 	for _, fr := range p.Frames {
 		assertFullFrame(t, fr, 64, 48)
 	}
@@ -187,7 +217,7 @@ func TestZlibWire(t *testing.T) {
 	f1 := animClone(f0)
 	animPoke(f1, image.Pt(20, 5), image.Pt(50, 40))
 	f2 := animClone(f0)
-	blob, plan := encodeAnim([]*image.NRGBA{f0, f1, f2}, false)
+	blob, plan := encodeAnim([]*image.NRGBA{f0, f1, f2}, false, false)
 	orig := animPlan{W: plan.W, H: plan.H, Frames: make([]animFrame, len(plan.Frames))}
 	for i, f := range plan.Frames {
 		orig.Frames[i] = animFrame{Full: f.Full, Rects: append([]animRect(nil), f.Rects...)}

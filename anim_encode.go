@@ -35,7 +35,7 @@ type animSet struct {
 	Plan       animPlan
 }
 
-// animFrameCount returns how many frames of a w×h frame fit the RGBA budget, or
+// animFrameCount returns how many frames of a boxW×boxH frame fit the RGBA budget, or
 // 0 when fewer than animFrameMin would, meaning the frames must be rendered at
 // a lower resolution.
 func animFrameCount(boxW, boxH int) int {

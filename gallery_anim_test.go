@@ -930,14 +930,16 @@ func TestAnimGapFollowsLoop(t *testing.T) {
 	}
 	// 1600x1400 fits 11 frames of the budget: hooks keep their gap, only
 	// standard animations stretch theirs.
+	// The diagrams take the box's aspect so the frame fills it.
 	n := animFrameCount(1600, 1400)
 	if n >= animFrameMax || n == 0 {
 		t.Skipf("budget gives n=%d, test needs 0<n<%d", n, animFrameMax)
 	}
-	if got := gapFor(t, pulse, 1600, 1400); got != animGapMS {
+	fill := func(s string) string { return strings.Replace(s, `viewBox="0 0 40 30"`, `viewBox="0 0 80 70"`, 1) }
+	if got := gapFor(t, fill(pulse), 1600, 1400); got != animGapMS {
 		t.Errorf("hooks-only n=%d gap = %d, want %d", n, got, animGapMS)
 	}
-	slow := strings.Replace(smil, `dur="2s"`, `dur="12s"`, 1)
+	slow := fill(strings.Replace(smil, `dur="2s"`, `dur="12s"`, 1))
 	if got, want := gapFor(t, slow, 1600, 1400), int(12000/float64(n)+0.5); got != want || got <= 1000 {
 		t.Errorf("SMIL 12s n=%d gap = %d, want %d (above the old 1000 clamp)", n, got, want)
 	}
@@ -956,5 +958,80 @@ func TestAnimMotionOnlyStaysStatic(t *testing.T) {
 	resetAnimCaches(t)
 	if vectorAnimates(svg) {
 		t.Error("vectorAnimates = true for an animateMotion-only SVG")
+	}
+}
+
+// A wide diagram in a tall pane fits a slice of the box: the live crew roster
+// (SMIL dashoffset + opacity, 1450x480) in a side pane must animate even though
+// box area alone is over the RGBA budget.
+func TestAnimWideDiagramInTallBox(t *testing.T) {
+	if _, err := exec.LookPath(resvgBin()); err != nil {
+		t.Skip("resvg not on PATH")
+	}
+	t.Setenv("AEYE_D2_FONT_DIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	resetAnimCaches(t)
+	const roster = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1450 480">` +
+		`<path d="M155,178 V200" fill="none" stroke="#a6e3a1" stroke-width="3" stroke-dasharray="0.01 12" stroke-linecap="round">` +
+		`<animate attributeName="stroke-dashoffset" values="0;-12" dur="0.9s" repeatCount="indefinite"/></path>` +
+		`<rect x="790" y="194" width="242" height="102" rx="15" fill="none" stroke="#a6e3a1" stroke-width="2" opacity="0.85">` +
+		`<animate attributeName="opacity" values="0.85;0.15;0.85" dur="1.8s" repeatCount="indefinite"/></rect></svg>`
+	svg := filepath.Join(t.TempDir(), "roster.svg")
+	if err := os.WriteFile(svg, []byte(roster), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
+		t.Fatal(err)
+	}
+	const boxW, boxH = 1600, 2000
+	if animFrameCount(boxW, boxH) != 0 {
+		t.Fatalf("fixture box %dx%d no longer exceeds the frame budget", boxW, boxH)
+	}
+	set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial)
+	if set == nil {
+		t.Fatalf("renderAnimFrames(%dx%d box) = nil: roster stays static", boxW, boxH)
+	}
+	if len(set.Plan.Frames) == 0 || set.Plan.H >= boxH {
+		t.Errorf("plan %dx%d with %d frames, want a frame fitted inside the box", set.Plan.W, set.Plan.H, len(set.Plan.Frames))
+	}
+}
+
+func TestAnimFitSize(t *testing.T) {
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 500"></svg>`
+	for _, tc := range []struct {
+		name         string
+		svg          string
+		crop         cropFrac
+		boxW, boxH   int
+		wantW, wantH int
+	}{
+		{"wide in tall box", svg, fullCrop(), 1600, 2000, 1600, 800},
+		{"wide in wide box", svg, fullCrop(), 3000, 1000, 2000, 1000},
+		{"cropped window", svg, cropFrac{0, 0, 0.5, 0.5}, 1000, 1000, 1000, 500},
+		{"unreadable size falls back to box", `<svg/>`, fullCrop(), 300, 200, 300, 200},
+	} {
+		if w, h := animFitSize([]byte(tc.svg), tc.crop, tc.boxW, tc.boxH); w != tc.wantW || h != tc.wantH {
+			t.Errorf("%s: animFitSize = %dx%d, want %dx%d", tc.name, w, h, tc.wantW, tc.wantH)
+		}
+	}
+}
+
+// A zoomed crop takes the box's aspect, so its frames fill a box that is over
+// the budget: it renders smaller instead of staying static.
+func TestAnimOverBudgetCropRendersReduced(t *testing.T) {
+	if _, err := exec.LookPath(resvgBin()); err != nil {
+		t.Skip("resvg not on PATH")
+	}
+	t.Setenv("AEYE_D2_FONT_DIR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	resetAnimCaches(t)
+	svg := filepath.Join(t.TempDir(), "d.svg")
+	if err := os.WriteFile(svg, []byte(strings.Replace(animFixtureSVG, "style=", `stroke="#000" style=`, 1)), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
+		t.Fatal(err)
+	}
+	const boxW, boxH = 3000, 2000
+	set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial)
+	if set == nil {
+		t.Fatalf("renderAnimFrames(%dx%d box) = nil: over-budget diagram stays static", boxW, boxH)
+	}
+	if got := set.Plan.W * set.Plan.H * 4 * (len(set.Plan.Frames) + 1); got > animBudgetBytes {
+		t.Errorf("frames take %d bytes, over the %d budget", got, animBudgetBytes)
 	}
 }

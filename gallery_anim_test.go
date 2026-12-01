@@ -988,8 +988,10 @@ func TestAnimWideDiagramInTallBox(t *testing.T) {
 	if set == nil {
 		t.Fatalf("renderAnimFrames(%dx%d box) = nil: roster stays static", boxW, boxH)
 	}
-	if len(set.Plan.Frames) == 0 || set.Plan.H >= boxH {
-		t.Errorf("plan %dx%d with %d frames, want a frame fitted inside the box", set.Plan.W, set.Plan.H, len(set.Plan.Frames))
+	// The roster fits 1600x530 of the box: full width, and the budget allows
+	// every frame rather than the reduced fallback.
+	if want := animFrameCount(boxW, 530); set.Plan.W != boxW || len(set.Plan.Frames)+1 != want {
+		t.Errorf("plan %dx%d with %d frames, want width %d and %d frames", set.Plan.W, set.Plan.H, len(set.Plan.Frames)+1, boxW, want)
 	}
 }
 
@@ -1027,7 +1029,7 @@ func TestAnimOverBudgetCropRendersReduced(t *testing.T) {
 		t.Fatal(err)
 	}
 	const boxW, boxH = 3000, 2000
-	set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial)
+	set := renderAnimFrames(context.Background(), svg, cropFrac{0, 0, 0.8, 0.8}, boxW, boxH, animPartial)
 	if set == nil {
 		t.Fatalf("renderAnimFrames(%dx%d box) = nil: over-budget diagram stays static", boxW, boxH)
 	}

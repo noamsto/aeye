@@ -1,0 +1,16 @@
+direction: down
+viewer: "aeye viewer (halo)\nrunGallery / tick"
+bridged: "galleryModel.bridged = true"
+kick: "kickAnim / attachAnim\nbridged gate removed\ntick flip re-kicks" { class: good }
+render: "renderAnimFrames(wire=bridged)\none bounding-box rect per frame\nzlib root + per-frame blob\n8 MiB per file, else static" { class: good }
+store: "animationStore\no=z on a=T / a=f" { class: good }
+bridge: "tp-g6 bridge proxy\nrewrite t=f -> ssh fetch\n(o, O, S copied)"
+term: "kitty on tp-g6\nplays loop"
+gap: "Replay keeps only a=T\n(tmux-og follow-up)" { class: warn }
+viewer -> bridged
+bridged -> kick
+kick -> render: "wire=true" { class: good }
+render -> store { class: good }
+store -> bridge: "small compressed files" { style.animated: true }
+bridge -> term
+bridge -> gap: "on reveal / reseed" { style.stroke-dash: 3 }

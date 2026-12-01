@@ -382,9 +382,9 @@ func (m *galleryModel) previewAnimKey(vector string, crop cropFrac) animKey {
 
 // kickAnim supersedes any running frame render with one for key, or returns nil
 // when the preview stays static: nothing animates, the terminal can't play
-// frames, or the pane is hidden. It
-// also returns nil while key is already rendering; a render that failed stays
-// in flight, so the same framing isn't retried until something cancels it.
+// frames, or the pane is hidden. It also returns nil while key is already
+// rendering; a render that failed stays in flight, so the same framing isn't
+// retried until something cancels it.
 func (m *galleryModel) kickAnim(key animKey, animates bool) tea.Cmd {
 	if !animates || m.animMode == animOff || !m.visible || key == m.anim.inflight {
 		return nil

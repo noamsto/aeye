@@ -1,0 +1,17 @@
+direction: down
+viewer: "aeye viewer (halo)\nrunGallery / tick"
+relay: "tmuxRelayTermName\nall clients control-mode?"
+bridged: "galleryModel.bridged = true" { class: warn }
+kick: "kickAnim / attachAnim\n(gallery_anim.go)" { class: warn }
+static: "static preview only\n(a=T stills, PNG)" { class: warn }
+anim: "renderAnimFrames -> animationStore\na=T + a=f xN + a=a"
+bridge: "tp-g6 bridge proxy\nrewrite t=f -> ssh fetch"
+term: "kitty on tp-g6"
+viewer -> relay: "each tick"
+relay -> bridged: "relayed"
+bridged -> kick: "early return"
+kick -> static: "no frames rendered" { class: warn }
+kick -> anim: "never reached" { style.stroke-dash: 3 }
+anim -> bridge: "would carry raw RGBA files" { style.stroke-dash: 3 }
+static -> bridge
+bridge -> term

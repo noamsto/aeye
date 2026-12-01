@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/zlib"
 	"image"
 )
 
@@ -30,9 +31,12 @@ type animPlan struct {
 }
 
 // animSet names the root raw RGBA file and the rect blob file of one framing.
+// Wire means both files are zlib-compressed (see zlibWire) and Plan's offsets
+// address the compressed blob.
 type animSet struct {
 	Root, Blob string
 	Plan       animPlan
+	Wire       bool
 }
 
 // animFrameCount returns how many frames of a boxW×boxH frame fit the RGBA budget, or
@@ -143,4 +147,32 @@ func encodeAnim(frames []*image.NRGBA, forceFull bool) (blob []byte, p animPlan)
 		}
 	}
 	return blob, p
+}
+
+// zlibWire compresses the root pixels as one zlib stream and each rect's slice
+// of blob as its own, so a frame's O/S still delimits an inflatable chunk. The
+// returned plan has the compressed Off/Size; rect geometry stays the decoded one.
+func zlibWire(rootPix, blob []byte, plan animPlan) (rootZ, blobZ []byte, wirePlan animPlan) {
+	rootZ, blobZ = zlibBytes(nil, rootPix), []byte{}
+	wirePlan = plan
+	wirePlan.Frames = make([]animFrame, len(plan.Frames))
+	for i, f := range plan.Frames {
+		wirePlan.Frames[i] = animFrame{Full: f.Full, Rects: make([]animRect, len(f.Rects))}
+		for j, r := range f.Rects {
+			off := int64(len(blobZ))
+			blobZ = zlibBytes(blobZ, blob[r.Off:r.Off+r.Size])
+			r.Off, r.Size = off, int64(len(blobZ))-off
+			wirePlan.Frames[i].Rects[j] = r
+		}
+	}
+	return rootZ, blobZ, wirePlan
+}
+
+// zlibBytes appends src as one zlib stream to dst.
+func zlibBytes(dst, src []byte) []byte {
+	buf := bytes.NewBuffer(dst)
+	zw, _ := zlib.NewWriterLevel(buf, zlib.BestSpeed) // level is valid, so err is nil
+	zw.Write(src)                                     //nolint:errcheck,gosec // bytes.Buffer writes cannot fail
+	zw.Close()                                        //nolint:errcheck,gosec // bytes.Buffer writes cannot fail
+	return buf.Bytes()
 }

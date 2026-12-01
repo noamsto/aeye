@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"compress/zlib"
 	"image"
 	"image/color"
+	"io"
 	"testing"
 )
 
@@ -165,4 +167,80 @@ func TestAnimFrameCount(t *testing.T) {
 			t.Errorf("animFrameCount(%d,%d) = %d, want %d", tc.w, tc.h, got, tc.want)
 		}
 	}
+}
+
+func inflate(t *testing.T, data []byte) []byte {
+	t.Helper()
+	zr, err := zlib.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestZlibWire(t *testing.T) {
+	f0 := animTestImage(64, 48)
+	f1 := animClone(f0)
+	animPoke(f1, image.Pt(20, 5), image.Pt(50, 40))
+	f2 := animClone(f0)
+	blob, plan := encodeAnim([]*image.NRGBA{f0, f1, f2}, false)
+	orig := animPlan{W: plan.W, H: plan.H, Frames: make([]animFrame, len(plan.Frames))}
+	for i, f := range plan.Frames {
+		orig.Frames[i] = animFrame{Full: f.Full, Rects: append([]animRect(nil), f.Rects...)}
+	}
+
+	rootZ, blobZ, wp := zlibWire(f0.Pix, blob, plan)
+
+	if !bytes.Equal(inflate(t, rootZ), f0.Pix) {
+		t.Error("root does not inflate to the raw pixels")
+	}
+	if wp.W != plan.W || wp.H != plan.H || len(wp.Frames) != len(plan.Frames) {
+		t.Fatalf("wire plan = %+v, plan = %+v", wp, plan)
+	}
+	var next int64
+	for i, f := range wp.Frames {
+		if f.Full != plan.Frames[i].Full || len(f.Rects) != len(plan.Frames[i].Rects) {
+			t.Fatalf("frame %d = %+v, want %+v", i, f, plan.Frames[i])
+		}
+		for j, r := range f.Rects {
+			raw := plan.Frames[i].Rects[j]
+			if r.X != raw.X || r.Y != raw.Y || r.W != raw.W || r.H != raw.H {
+				t.Errorf("frame %d rect %d geometry = %+v, want %+v", i, j, r, raw)
+			}
+			if r.Off != next {
+				t.Errorf("frame %d rect %d Off = %d, want contiguous %d", i, j, r.Off, next)
+			}
+			next = r.Off + r.Size
+			if got := inflate(t, blobZ[r.Off:r.Off+r.Size]); !bytes.Equal(got, blob[raw.Off:raw.Off+raw.Size]) {
+				t.Errorf("frame %d rect %d slice does not inflate to the raw rect", i, j)
+			}
+		}
+	}
+	if next != int64(len(blobZ)) {
+		t.Errorf("rects cover %d of %d compressed bytes", next, len(blobZ))
+	}
+	if !equalPlans(plan, orig) {
+		t.Error("zlibWire mutated the input plan")
+	}
+}
+
+func equalPlans(a, b animPlan) bool {
+	if a.W != b.W || a.H != b.H || len(a.Frames) != len(b.Frames) {
+		return false
+	}
+	for i := range a.Frames {
+		if a.Frames[i].Full != b.Frames[i].Full || len(a.Frames[i].Rects) != len(b.Frames[i].Rects) {
+			return false
+		}
+		for j := range a.Frames[i].Rects {
+			if a.Frames[i].Rects[j] != b.Frames[i].Rects[j] {
+				return false
+			}
+		}
+	}
+	return true
 }

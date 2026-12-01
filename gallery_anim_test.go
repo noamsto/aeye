@@ -2,17 +2,21 @@ package main
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"crypto/sha1" //nolint:gosec // mirrors the cache-file naming; not a security use
+	"encoding/base64"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -127,7 +131,7 @@ func TestRenderAnimFrames(t *testing.T) {
 	const boxW, boxH = 40, 30
 	n := animFrameCount(boxW, boxH)
 
-	set := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial)
+	set := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, false)
 	if set == nil {
 		t.Fatal("renderAnimFrames = nil")
 	}
@@ -156,7 +160,7 @@ func TestRenderAnimFrames(t *testing.T) {
 		t.Errorf("resvg not fitted to the box (%q):\n%s", want, calls)
 	}
 
-	if again := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial); again != set {
+	if again := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, false); again != set {
 		t.Error("second call missed the cache")
 	}
 	if got := logLines(t, log); got != n {
@@ -173,7 +177,7 @@ func TestRenderAnimFrames(t *testing.T) {
 		t.Fatal(err)
 	}
 	half := cropFrac{0, 0, 0.5, 0.5}
-	cropped := renderAnimFrames(ctx, svg, half, boxW, boxH, animPartial)
+	cropped := renderAnimFrames(ctx, svg, half, boxW, boxH, animPartial, false)
 	if cropped == nil {
 		t.Fatal("cropped render = nil")
 	}
@@ -187,7 +191,7 @@ func TestRenderAnimFrames(t *testing.T) {
 		t.Error("cropped root/blob missing")
 	}
 
-	full := renderAnimFrames(ctx, svg, half, boxW, boxH, animFull)
+	full := renderAnimFrames(ctx, svg, half, boxW, boxH, animFull, false)
 	if full == nil {
 		t.Fatal("full-mode render = nil")
 	}
@@ -197,14 +201,14 @@ func TestRenderAnimFrames(t *testing.T) {
 		}
 	}
 
-	if got := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animOff); got != nil {
+	if got := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animOff, false); got != nil {
 		t.Error("animOff rendered frames")
 	}
 
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
 	other := cropFrac{0.25, 0.25, 0.75, 0.75}
-	if got := renderAnimFrames(cctx, svg, other, boxW, boxH, animPartial); got != nil {
+	if got := renderAnimFrames(cctx, svg, other, boxW, boxH, animPartial, false); got != nil {
 		t.Error("cancelled ctx returned a set")
 	}
 	key := animKey{id: 1, vector: svg, crop: other, boxW: boxW, boxH: boxH}
@@ -242,7 +246,7 @@ func TestAnimCachesConcurrent(t *testing.T) {
 	for i := range 8 {
 		wg.Go(func() {
 			animates[i] = vectorAnimates(svg)
-			sets[i] = renderAnimFrames(context.Background(), svg, fullCrop(), 40, 30, animPartial)
+			sets[i] = renderAnimFrames(context.Background(), svg, fullCrop(), 40, 30, animPartial, false)
 		})
 	}
 	wg.Wait()
@@ -331,7 +335,7 @@ func staticStore(m *galleryModel) string {
 
 func currentAnimKey(m *galleryModel) animKey {
 	return animKey{id: m.previewID(), vector: m.curVector(), crop: m.crop,
-		boxW: m.l.previewW * m.cellWpx(), boxH: m.l.previewH * m.cellHpx()}
+		boxW: m.l.previewW * m.cellWpx(), boxH: m.l.previewH * m.cellHpx(), wire: m.bridged}
 }
 
 // startLoop drives a vectorReadyMsg and the animation it kicks into place.
@@ -434,7 +438,7 @@ func TestAnimHiddenSchedulesNothing(t *testing.T) {
 	}
 
 	boxW, boxH := m.l.previewW*m.cellWpx(), m.l.previewH*m.cellHpx()
-	set := renderAnimFrames(context.Background(), svg, m.crop, boxW, boxH, animPartial)
+	set := renderAnimFrames(context.Background(), svg, m.crop, boxW, boxH, animPartial, false)
 	if set == nil {
 		t.Fatal("fixture frame render failed")
 	}
@@ -505,18 +509,15 @@ func TestAnimStaleDropped(t *testing.T) {
 
 func TestAnimFallbackStatic(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		mode    animMode
-		bridged bool
+		name string
+		mode animMode
 	}{
-		{"ghostty", animModeFor("xterm-ghostty", ""), false},
-		{"AEYE_ANIMATE=0", animModeFor("xterm-kitty", "0"), false},
-		{"bridged", animPartial, true},
+		{"ghostty", animModeFor("xterm-ghostty", "")},
+		{"AEYE_ANIMATE=0", animModeFor("xterm-kitty", "0")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			svg, _ := animStub(t)
 			m, rec := newAnimModel(t, 1, svg, tc.mode)
-			m.bridged = tc.bridged
 
 			from := rec.Len()
 			if cmd := handleMsg(m, vectorReady(t, m)); cmd != nil {
@@ -524,6 +525,179 @@ func TestAnimFallbackStatic(t *testing.T) {
 			}
 			if got, want := string(written(rec, from)), staticStore(m); got != want {
 				t.Errorf("static store bytes:\n got %q\nwant %q", got, want)
+			}
+		})
+	}
+}
+
+// splitAPCs splits every kitty APC in out into its key map and decoded payload.
+func splitAPCs(t *testing.T, out []byte) (keys []map[string]string, payloads []string) {
+	t.Helper()
+	keys, payloads = []map[string]string{}, []string{}
+	for _, apc := range strings.Split(string(out), "\x1b_G")[1:] {
+		body, _, ok := strings.Cut(apc, "\x1b\\")
+		if !ok {
+			t.Fatalf("unterminated APC %q", apc)
+		}
+		ctl, payload, _ := strings.Cut(body, ";")
+		kv := map[string]string{}
+		for f := range strings.SplitSeq(ctl, ",") {
+			k, v, _ := strings.Cut(f, "=")
+			kv[k] = v
+		}
+		dec, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			t.Fatalf("APC payload %q: %v", payload, err)
+		}
+		keys = append(keys, kv)
+		payloads = append(payloads, string(dec))
+	}
+	return keys, payloads
+}
+
+// apcInt parses the integer APC control key k.
+func apcInt(t *testing.T, kv map[string]string, k string) int {
+	t.Helper()
+	n, err := strconv.Atoi(kv[k])
+	if err != nil {
+		t.Fatalf("APC key %s=%q: %v", k, kv[k], err)
+	}
+	return n
+}
+
+// inflatedLen is the decoded size of the zlib stream in data.
+func inflatedLen(t *testing.T, data []byte) int {
+	t.Helper()
+	zr, err := zlib.NewReader(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(out)
+}
+
+func TestAnimBridgedPlays(t *testing.T) {
+	svg, _ := animStub(t)
+	m, rec := newAnimModel(t, 1, svg, animPartial)
+	m.bridged = true
+
+	cmd := handleMsg(m, vectorReady(t, m))
+	if cmd == nil {
+		t.Fatal("animated vectorReadyMsg kicked no animation render")
+	}
+	amsg, ok := cmd().(animReadyMsg)
+	if !ok || amsg.set == nil {
+		t.Fatalf("anim cmd msg = %#v, want animReadyMsg with a set", amsg)
+	}
+
+	from := rec.Len()
+	handleMsg(m, amsg)
+	if m.anim.attached != amsg.key {
+		t.Errorf("attached = %+v, want %+v", m.anim.attached, amsg.key)
+	}
+	got := written(rec, from)
+	if len(got) == 0 {
+		t.Fatal("animReadyMsg wrote no bytes")
+	}
+	set := amsg.set
+	if !set.Wire {
+		t.Fatal("bridged set is not Wire")
+	}
+	rootData, err := os.ReadFile(set.Root) //nolint:gosec // scratch file this test rendered
+	if err != nil {
+		t.Fatal(err)
+	}
+	blobData, err := os.ReadFile(set.Blob) //nolint:gosec // scratch file this test rendered
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, payloads := splitAPCs(t, got)
+	frames := 0
+	for i, kv := range keys {
+		switch kv["a"] {
+		case "T":
+			if kv["o"] != "z" {
+				t.Errorf("root APC lacks o=z: %v", kv)
+			}
+			if payloads[i] != set.Root {
+				t.Errorf("root path = %q, want %q", payloads[i], set.Root)
+			}
+			if n := inflatedLen(t, rootData); n != set.Plan.W*set.Plan.H*4 {
+				t.Errorf("root inflates to %d bytes, want %d", n, set.Plan.W*set.Plan.H*4)
+			}
+		case "f":
+			frames++
+			if kv["o"] != "z" {
+				t.Errorf("frame APC lacks o=z: %v", kv)
+			}
+			if payloads[i] != set.Blob {
+				t.Errorf("frame path = %q, want %q", payloads[i], set.Blob)
+			}
+			off, size := apcInt(t, kv, "O"), apcInt(t, kv, "S")
+			w, h := apcInt(t, kv, "s"), apcInt(t, kv, "v")
+			if size == 0 || off+size > len(blobData) {
+				t.Fatalf("frame APC slice O=%d S=%d outside the %d byte blob", off, size, len(blobData))
+			}
+			if n := inflatedLen(t, blobData[off:off+size]); n != w*h*4 {
+				t.Errorf("slice O=%d S=%d inflates to %d bytes, want %d", off, size, n, w*h*4)
+			}
+		}
+	}
+	if frames == 0 {
+		t.Errorf("animReadyMsg bytes carry no a=f frame APC: %q", got)
+	}
+}
+
+func TestAnimBridgedOverCapStaysStatic(t *testing.T) {
+	svg, _ := animStub(t)
+	m, rec := newAnimModel(t, 1, svg, animPartial)
+	m.bridged = true
+	old := animWireMaxBytes
+	animWireMaxBytes = 8
+	t.Cleanup(func() { animWireMaxBytes = old })
+
+	cmd := handleMsg(m, vectorReady(t, m))
+	if cmd == nil {
+		t.Fatal("animated vectorReadyMsg kicked no animation render")
+	}
+	from := rec.Len()
+	if msg := cmd(); msg != nil {
+		t.Fatalf("over-cap render produced %#v, want no set", msg)
+	}
+	if m.anim.attached != (animKey{}) {
+		t.Errorf("attached = %+v, want none", m.anim.attached)
+	}
+	if got := written(rec, from); len(got) != 0 {
+		t.Errorf("over-cap render wrote %q", got)
+	}
+}
+
+func TestAnimBridgeFlipDropsStaleForm(t *testing.T) {
+	for _, bridged := range []bool{false, true} {
+		t.Run(fmt.Sprint("rendered bridged=", bridged), func(t *testing.T) {
+			svg, _ := animStub(t)
+			m, rec := newAnimModel(t, 1, svg, animPartial)
+			m.bridged = bridged
+			cmd := handleMsg(m, vectorReady(t, m))
+			if cmd == nil {
+				t.Fatal("animated vectorReadyMsg kicked no animation render")
+			}
+			amsg, ok := cmd().(animReadyMsg)
+			if !ok || amsg.set == nil {
+				t.Fatalf("anim cmd msg = %#v, want animReadyMsg with a set", amsg)
+			}
+
+			m.bridged = !bridged
+			from := rec.Len()
+			handleMsg(m, amsg)
+			if m.anim.attached != (animKey{}) {
+				t.Errorf("stale form attached = %+v", m.anim.attached)
+			}
+			if got := written(rec, from); len(got) != 0 {
+				t.Errorf("stale form wrote %q", got)
 			}
 		})
 	}
@@ -590,7 +764,7 @@ func TestAnimRootStraightAlpha(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	set := renderAnimFrames(context.Background(), svg, fullCrop(), 40, 30, animPartial)
+	set := renderAnimFrames(context.Background(), svg, fullCrop(), 40, 30, animPartial, false)
 	if set == nil {
 		t.Fatal("renderAnimFrames = nil")
 	}
@@ -610,7 +784,7 @@ func TestAnimRootStraightAlpha(t *testing.T) {
 func TestAnimRepublishEvicts(t *testing.T) {
 	svg, _ := animStub(t)
 	ctx := context.Background()
-	old := renderAnimFrames(ctx, svg, fullCrop(), 40, 30, animPartial)
+	old := renderAnimFrames(ctx, svg, fullCrop(), 40, 30, animPartial, false)
 	if old == nil {
 		t.Fatal("renderAnimFrames = nil")
 	}
@@ -622,7 +796,7 @@ func TestAnimRepublishEvicts(t *testing.T) {
 	if err := os.Chtimes(svg, later, later); err != nil {
 		t.Fatal(err)
 	}
-	cur := renderAnimFrames(ctx, svg, fullCrop(), 40, 30, animPartial)
+	cur := renderAnimFrames(ctx, svg, fullCrop(), 40, 30, animPartial, false)
 	if cur == nil {
 		t.Fatal("republished render = nil")
 	}
@@ -643,10 +817,10 @@ func TestAnimUncroppableZoomStaysStatic(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if got := renderAnimFrames(ctx, svg, cropFrac{0, 0, 0.5, 0.5}, 40, 30, animPartial); got != nil {
+	if got := renderAnimFrames(ctx, svg, cropFrac{0, 0, 0.5, 0.5}, 40, 30, animPartial, false); got != nil {
 		t.Error("zoomed render of an un-croppable svg animated the whole diagram")
 	}
-	if got := renderAnimFrames(ctx, svg, fullCrop(), 40, 30, animPartial); got == nil {
+	if got := renderAnimFrames(ctx, svg, fullCrop(), 40, 30, animPartial, false); got == nil {
 		t.Error("full-crop render of an svg without a viewBox = nil")
 	}
 }
@@ -669,7 +843,7 @@ func TestAnimCropRealResvg(t *testing.T) {
 	ctx := context.Background()
 	root := func(crop cropFrac) (image.Point, []byte) {
 		t.Helper()
-		set := renderAnimFrames(ctx, svg, crop, boxW, boxH, animPartial)
+		set := renderAnimFrames(ctx, svg, crop, boxW, boxH, animPartial, false)
 		if set == nil {
 			t.Fatalf("renderAnimFrames(%v) = nil", crop)
 		}
@@ -888,7 +1062,7 @@ func TestAnimSMILFixture(t *testing.T) {
 	if !vectorAnimates(svg) {
 		t.Fatal("vectorAnimates = false for the SMIL fixture")
 	}
-	set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial)
+	set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial, false)
 	if set == nil {
 		t.Fatal("renderAnimFrames = nil")
 	}
@@ -912,7 +1086,7 @@ func TestAnimGapFollowsLoop(t *testing.T) {
 		if err := os.WriteFile(svg, []byte(svgData), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
 			t.Fatal(err)
 		}
-		set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial)
+		set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial, false)
 		if set == nil {
 			t.Fatal("renderAnimFrames = nil")
 		}
@@ -984,7 +1158,7 @@ func TestAnimWideDiagramInTallBox(t *testing.T) {
 	if animFrameCount(boxW, boxH) != 0 {
 		t.Fatalf("fixture box %dx%d no longer exceeds the frame budget", boxW, boxH)
 	}
-	set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial)
+	set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial, false)
 	if set == nil {
 		t.Fatalf("renderAnimFrames(%dx%d box) = nil: roster stays static", boxW, boxH)
 	}
@@ -1029,7 +1203,7 @@ func TestAnimOverBudgetCropRendersReduced(t *testing.T) {
 		t.Fatal(err)
 	}
 	const boxW, boxH = 3000, 2000
-	set := renderAnimFrames(context.Background(), svg, cropFrac{0, 0, 0.8, 0.8}, boxW, boxH, animPartial)
+	set := renderAnimFrames(context.Background(), svg, cropFrac{0, 0, 0.8, 0.8}, boxW, boxH, animPartial, false)
 	if set == nil {
 		t.Fatalf("renderAnimFrames(%dx%d box) = nil: over-budget diagram stays static", boxW, boxH)
 	}

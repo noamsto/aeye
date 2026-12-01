@@ -86,6 +86,7 @@ type animKey struct {
 	crop   cropFrac
 	boxW   int
 	boxH   int
+	wire   bool // frames are zlib-compressed for a relay that fetches the files
 }
 
 // animReadyMsg carries a rendered frame set back to Update.
@@ -112,6 +113,7 @@ type animSetKey struct {
 	boxW, boxH int
 	n          int
 	mode       animMode
+	wire       bool
 }
 
 type animSetEntry struct {
@@ -147,11 +149,15 @@ func cachedAnimSet(vector string, key animSetKey) *animSet {
 	return e.set
 }
 
+// animWireMaxBytes mirrors the relay bridge's default per-file fetch cap; a
+// compressed file over it would be dropped mid-sequence, so the preview stays static.
+var animWireMaxBytes int64 = 8 << 20
+
 // renderAnimFrames rasterizes every loop frame of the vector's crop window,
 // fits each to the box, and encodes them into a root + rect blob pair under
 // os.TempDir(). A box over the RGBA budget is rendered at reduced resolution.
 // Returns nil on any failure or when ctx is cancelled.
-func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, boxH int, mode animMode) *animSet {
+func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, boxH int, mode animMode, wire bool) *animSet {
 	if mode == animOff || boxW <= 0 || boxH <= 0 {
 		return nil
 	}
@@ -176,7 +182,7 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 		n = animFrameMin
 		tracef("anim render %s: %dx%d frames are over the frame budget, rendering in a %dx%d box", vector, fitW, fitH, boxW, boxH)
 	}
-	key := animSetKey{fi.ModTime().UnixNano(), crop, boxW, boxH, n, mode}
+	key := animSetKey{fi.ModTime().UnixNano(), crop, boxW, boxH, n, mode, wire}
 	if s := cachedAnimSet(vector, key); s != nil {
 		return s
 	}
@@ -217,17 +223,26 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 	}
 	base := filepath.Join(os.TempDir(), fmt.Sprintf("%s-%d-%.4f_%.4f_%.4f_%.4f-%dx%d-%d-%d",
 		stem, key.mtime, crop.x0, crop.y0, crop.x1, crop.y1, boxW, boxH, n, mode))
-	root := writePix(base+"-root.rgba", frames[0].Pix)
+	rootPix, rootExt, blobExt := frames[0].Pix, "-root.rgba", "-blob.rgba"
+	if wire {
+		rootPix, blob, plan = zlibWire(rootPix, blob, plan)
+		rootExt, blobExt = "-root.rgba.z", "-blob.rgba.z"
+		if int64(len(rootPix)) > animWireMaxBytes || int64(len(blob)) > animWireMaxBytes {
+			tracef("anim render %s: compressed frames (%d + %d bytes) are over the %d byte relay fetch cap", vector, len(rootPix), len(blob), animWireMaxBytes)
+			return nil
+		}
+	}
+	root := writePix(base+rootExt, rootPix)
 	if root == "" {
 		tracef("anim render %s: writing the root frame failed", vector)
 		return nil
 	}
-	blobPath := writePix(base+"-blob.rgba", blob)
+	blobPath := writePix(base+blobExt, blob)
 	if blobPath == "" {
 		tracef("anim render %s: writing the frame blob failed", vector)
 		return nil
 	}
-	set := &animSet{Root: root, Blob: blobPath, Plan: plan}
+	set := &animSet{Root: root, Blob: blobPath, Plan: plan, Wire: wire}
 	animSetCache.Lock()
 	animSetCache.m[vector] = animSetEntry{key, set}
 	animSetCache.Unlock()
@@ -351,7 +366,7 @@ func straightAlpha(img *image.RGBA) *image.NRGBA {
 // yields a nil msg, leaving the static preview in place.
 func renderAnimCmd(ctx context.Context, gen uint64, key animKey, mode animMode) tea.Cmd {
 	return func() tea.Msg {
-		set := renderAnimFrames(ctx, key.vector, key.crop, key.boxW, key.boxH, mode)
+		set := renderAnimFrames(ctx, key.vector, key.crop, key.boxW, key.boxH, mode, key.wire)
 		if set == nil {
 			return nil
 		}
@@ -362,16 +377,16 @@ func renderAnimCmd(ctx context.Context, gen uint64, key animKey, mode animMode) 
 // previewAnimKey is the framing the preview shows for vector at crop.
 func (m *galleryModel) previewAnimKey(vector string, crop cropFrac) animKey {
 	return animKey{id: m.previewID(), vector: vector, crop: crop,
-		boxW: m.l.previewW * m.cellWpx(), boxH: m.l.previewH * m.cellHpx()}
+		boxW: m.l.previewW * m.cellWpx(), boxH: m.l.previewH * m.cellHpx(), wire: m.bridged}
 }
 
 // kickAnim supersedes any running frame render with one for key, or returns nil
 // when the preview stays static: nothing animates, the terminal can't play
-// frames, a relay can't read the t=f frame files, or the pane is hidden. It
+// frames, or the pane is hidden. It
 // also returns nil while key is already rendering; a render that failed stays
 // in flight, so the same framing isn't retried until something cancels it.
 func (m *galleryModel) kickAnim(key animKey, animates bool) tea.Cmd {
-	if !animates || m.animMode == animOff || m.bridged || !m.visible || key == m.anim.inflight {
+	if !animates || m.animMode == animOff || !m.visible || key == m.anim.inflight {
 		return nil
 	}
 	m.cancelAnim()
@@ -397,7 +412,7 @@ func (m *galleryModel) attachAnim(msg animReadyMsg) {
 		return
 	}
 	m.cancelAnim()
-	if msg.set == nil || !m.visible || m.bridged || m.backend != backendKitty || m.tty == nil ||
+	if msg.set == nil || !m.visible || m.backend != backendKitty || m.tty == nil ||
 		msg.key != m.previewAnimKey(m.curVector(), m.crop) {
 		return
 	}

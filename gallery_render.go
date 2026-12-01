@@ -557,30 +557,46 @@ func blankBlock(w, h int) string {
 // encoded file: kitty cannot infer the dimensions, so s/v declare them. Used on the
 // pan/zoom path, where skipping the PNG encode is the win.
 func transmitVirtualRaw(id int, path string, pxW, pxH, cols, rows int) string {
+	return transmitVirtualRawKeys(id, path, pxW, pxH, cols, rows, "")
+}
+
+// transmitVirtualRawKeys is transmitVirtualRaw with extra appended after the
+// existing keys (e.g. ",o=z" for a zlib-compressed file).
+func transmitVirtualRawKeys(id int, path string, pxW, pxH, cols, rows int, extra string) string {
 	enc := base64.StdEncoding.EncodeToString([]byte(path))
-	return tmuxPassthrough(fmt.Sprintf("\x1b_Gi=%d,a=T,U=1,q=2,f=32,s=%d,v=%d,c=%d,r=%d,t=f;%s\x1b\\",
-		id, pxW, pxH, cols, rows, enc))
+	return tmuxPassthrough(fmt.Sprintf("\x1b_Gi=%d,a=T,U=1,q=2,f=32,s=%d,v=%d,c=%d,r=%d,t=f%s;%s\x1b\\",
+		id, pxW, pxH, cols, rows, extra, enc))
 }
 
 // animNewFrame adds a loop frame to image id from one rect of the blob. A partial frame
 // composes onto the root (c=1) at X,Y and replaces pixels (X=1) rather than
 // blending them; a full frame is the whole image and needs neither.
 func animNewFrame(id int, r animRect, blob string, full bool, gapMS int) string {
+	return animNewFrameKeys(id, r, blob, full, gapMS, "")
+}
+
+// animNewFrameKeys is animNewFrame with extra appended after the existing keys.
+func animNewFrameKeys(id int, r animRect, blob string, full bool, gapMS int, extra string) string {
 	enc := base64.StdEncoding.EncodeToString([]byte(blob))
 	if full {
-		return tmuxPassthrough(fmt.Sprintf("\x1b_Ga=f,i=%d,q=2,s=%d,v=%d,f=32,t=f,O=%d,S=%d,z=%d;%s\x1b\\",
-			id, r.W, r.H, r.Off, r.Size, gapMS, enc))
+		return tmuxPassthrough(fmt.Sprintf("\x1b_Ga=f,i=%d,q=2,s=%d,v=%d,f=32,t=f,O=%d,S=%d,z=%d%s;%s\x1b\\",
+			id, r.W, r.H, r.Off, r.Size, gapMS, extra, enc))
 	}
-	return tmuxPassthrough(fmt.Sprintf("\x1b_Ga=f,i=%d,q=2,c=1,X=1,x=%d,y=%d,s=%d,v=%d,f=32,t=f,O=%d,S=%d,z=%d;%s\x1b\\",
-		id, r.X, r.Y, r.W, r.H, r.Off, r.Size, gapMS, enc))
+	return tmuxPassthrough(fmt.Sprintf("\x1b_Ga=f,i=%d,q=2,c=1,X=1,x=%d,y=%d,s=%d,v=%d,f=32,t=f,O=%d,S=%d,z=%d%s;%s\x1b\\",
+		id, r.X, r.Y, r.W, r.H, r.Off, r.Size, gapMS, extra, enc))
 }
 
 // animEditFrame adds one more rect to an existing loop frame; r= names the frame
 // to edit, so the rect lands on it instead of creating a new frame.
 func animEditFrame(id, frame int, r animRect, blob string) string {
+	return animEditFrameKeys(id, frame, r, blob, "")
+}
+
+// animEditFrameKeys is animEditFrame with extra appended after the existing keys.
+func animEditFrameKeys(id, frame int, r animRect, blob, extra string) string {
 	enc := base64.StdEncoding.EncodeToString([]byte(blob))
-	return tmuxPassthrough(fmt.Sprintf("\x1b_Ga=f,i=%d,q=2,r=%d,X=1,x=%d,y=%d,s=%d,v=%d,f=32,t=f,O=%d,S=%d;%s\x1b\\",
-		id, frame, r.X, r.Y, r.W, r.H, r.Off, r.Size, enc))
+	return tmuxPassthrough(fmt.Sprintf("\x1b_Ga=f,i=%d,q=2,r=%d,X=1,x=%d,y=%d,s=%d,v=%d,f=32,t=f,O=%d,S=%d%s;%s\x1b\\",
+		id, frame, r.X, r.Y, r.W, r.H, r.Off, r.Size, extra, enc))
 }
 
 // animStartLoop sets the gap of the root frame (r=1) and runs the animation
@@ -599,14 +615,18 @@ func animStop(id int) string {
 // loop frame in order, and start the loop. Kitty numbers loop frames from 2,
 // since the root is frame 1.
 func animationStore(id int, s *animSet, cols, rows int) []string {
-	apcs := []string{transmitVirtualRaw(id, s.Root, s.Plan.W, s.Plan.H, cols, rows)}
+	extra := ""
+	if s.Wire {
+		extra = ",o=z"
+	}
+	apcs := []string{transmitVirtualRawKeys(id, s.Root, s.Plan.W, s.Plan.H, cols, rows, extra)}
 	gap := cmp.Or(s.Plan.GapMS, animGapMS)
 	for i, f := range s.Plan.Frames {
 		for j, r := range f.Rects {
 			if j == 0 {
-				apcs = append(apcs, animNewFrame(id, r, s.Blob, f.Full, gap))
+				apcs = append(apcs, animNewFrameKeys(id, r, s.Blob, f.Full, gap, extra))
 			} else {
-				apcs = append(apcs, animEditFrame(id, i+2, r, s.Blob))
+				apcs = append(apcs, animEditFrameKeys(id, i+2, r, s.Blob, extra))
 			}
 		}
 	}

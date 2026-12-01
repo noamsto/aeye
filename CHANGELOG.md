@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.1](https://github.com/noamsto/aeye/compare/v1.14.0...v1.14.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **carousel:** animate wide diagrams in tall or zoomed preview boxes ([#430](https://github.com/noamsto/aeye/issues/430)) ([2e7528a](https://github.com/noamsto/aeye/commit/2e7528a5f4926e0aabe3c5393e30e1f631d22d69))
+
 ## [1.14.0](https://github.com/noamsto/aeye/compare/v1.13.0...v1.14.0) (2026-11-29)
 
 

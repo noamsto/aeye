@@ -175,6 +175,44 @@ func TestAnimEscapes(t *testing.T) {
 		}
 	})
 
+	t.Run("store wire", func(t *testing.T) {
+		r1 := animRect{X: 0, Y: 0, W: 16, H: 16, Off: 0, Size: 100}
+		r2 := animRect{X: 16, Y: 16, W: 16, H: 16, Off: 100, Size: 100}
+		rf := animRect{W: 64, H: 48, Off: 200, Size: 300}
+		s := &animSet{
+			Root: "/tmp/r",
+			Blob: "/tmp/b",
+			Wire: true,
+			Plan: animPlan{W: 64, H: 48, Frames: []animFrame{
+				{Rects: []animRect{r1, r2}},
+				{Full: true, Rects: []animRect{rf}},
+			}},
+		}
+		got := animationStore(7, s, 10, 5)
+		const z = ",o=z"
+		want := []string{
+			transmitVirtualRawKeys(7, "/tmp/r", 64, 48, 10, 5, z),
+			animNewFrameKeys(7, r1, "/tmp/b", false, animGapMS, z),
+			animEditFrameKeys(7, 2, r2, "/tmp/b", z),
+			animNewFrameKeys(7, rf, "/tmp/b", true, animGapMS, z),
+			animStartLoop(7, animGapMS),
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("animationStore wire =\n%q\nwant\n%q", got, want)
+		}
+		for i, apc := range got[:len(got)-1] {
+			if !strings.Contains(apc, ",o=z;") {
+				t.Errorf("apc %d lacks o=z: %q", i, apc)
+			}
+		}
+		if !strings.Contains(got[0], "t=f,o=z;") ||
+			!strings.Contains(got[1], "S=100,z=100,o=z;") ||
+			!strings.Contains(got[2], "O=100,S=100,o=z;") ||
+			!strings.Contains(got[3], "S=300,z=100,o=z;") {
+			t.Errorf("unexpected wire forms: %q", got)
+		}
+	})
+
 	t.Run("store honours the plan gap", func(t *testing.T) {
 		s := &animSet{Root: "/tmp/r", Blob: "/tmp/b", Plan: animPlan{W: 64, H: 48, GapMS: 167,
 			Frames: []animFrame{{Full: true, Rects: []animRect{{W: 64, H: 48, Size: 12288}}}}}}

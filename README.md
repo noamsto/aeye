@@ -196,7 +196,9 @@ Diagrams with animated edges (D2 `style.animated: true`) loop in the kitty
 carousel, with or without kitty-pane mode. Inside tmux this needs
 `allow-passthrough on`, the same passthrough the carousel already uses to reach
 kitty. `AEYE_ANIMATE=0` keeps them static; `AEYE_ANIMATE=full` sends whole
-frames instead of changed rectangles.
+frames instead of changed rectangles. They also play through a remote tmux
+bridge or mirror, with frames sent zlib-compressed, and stay static if a frame
+file would exceed the bridge's 8 MiB fetch cap.
 
 The same loop plays SVG files with standard animation. Supported subset: SMIL
 `<animate>`, `<animateTransform>` (translate, scale, rotate) and `<set>`, and

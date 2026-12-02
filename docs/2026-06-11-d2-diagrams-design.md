@@ -247,9 +247,11 @@ animation on the selected preview.
   gap and loops forever. kitty runs the loop itself; aeye adds no timers. Each
   escape is written to the tty separately so the kernel's chunking of large tty
   writes can't interleave bubbletea output inside one.
-- **Eligibility.** kitty termname only (not Ghostty: it lacks animation frames),
-  not bridged/relayed, and `AEYE_ANIMATE` not `0`. Otherwise the preview is static
-  exactly as before.
+- **Eligibility.** kitty termname only (not Ghostty: it lacks animation frames)
+  and `AEYE_ANIMATE` not `0`. Bridged/relayed viewers qualify too, but their root
+  frame and rect blob are zlib-compressed on disk and sent with `o=z`, because the
+  bridge fetches every frame file over ssh. If either compressed file would exceed
+  the 8 MiB per-file cap, the preview is static exactly as before.
 - **Zoom.** The visible crop animates. Only the crop window is rasterized, so a
   crop frame costs the same as a fit frame. During pan/zoom the preview is static;
   the animation re-attaches once the sharp crop lands.

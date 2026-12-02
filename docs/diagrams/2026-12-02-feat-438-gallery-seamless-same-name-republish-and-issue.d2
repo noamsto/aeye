@@ -1,0 +1,18 @@
+direction: down
+
+tick: "gallery.go tick (1.5s)\nmanifest mtime changed"
+reload: "reload()\nensureDecoded(): path differs\ncurImg = nil, crop recalled"
+tv: "transmitView()\npreview key changed"
+stop: "cancelAnim() + stopAnim()\nloop stops, frame 0 lost" {style.stroke: red}
+store: "store(0): curImg nil\ncachedPNGOrMiss = un-zoomed PNG" {style.stroke: red}
+kv: "kickVector() -> vectorReadyMsg\na=T static store over frames"
+ka: "kickAnim() -> attachAnim()\nloop restarts at frame 0"
+loop: "animStartLoop()\nv=1 hard-coded: loops forever" {style.stroke: red}
+
+tick -> reload
+reload -> tv
+tv -> stop
+tv -> store
+store -> kv: "seconds later (ssh fetch when mirrored)"
+kv -> ka
+ka -> loop

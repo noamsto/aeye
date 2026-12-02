@@ -600,10 +600,15 @@ func animEditFrameKeys(id, frame int, r animRect, blob, extra string) string {
 }
 
 // animStartLoop sets the gap of the root frame (r=1) and runs the animation
-// forever (s=3 starts it, v=1 means loop indefinitely).
-func animStartLoop(id, gapMS int) string {
+// (s=3 starts it). Kitty's v is the loop count plus one: v=1 loops forever and
+// v=N+1 plays N times, then holds the last frame. loops <= 0 means forever.
+func animStartLoop(id, gapMS, loops int) string {
+	v := 1
+	if loops > 0 {
+		v = loops + 1
+	}
 	return tmuxPassthrough(fmt.Sprintf("\x1b_Ga=a,i=%d,q=2,r=1,z=%d\x1b\\", id, gapMS)) +
-		tmuxPassthrough(fmt.Sprintf("\x1b_Ga=a,i=%d,q=2,s=3,v=1\x1b\\", id))
+		tmuxPassthrough(fmt.Sprintf("\x1b_Ga=a,i=%d,q=2,s=3,v=%d\x1b\\", id, v))
 }
 
 // animStop halts the loop of image id.
@@ -630,5 +635,5 @@ func animationStore(id int, s *animSet, cols, rows int) []string {
 			}
 		}
 	}
-	return append(apcs, animStartLoop(id, gap))
+	return append(apcs, animStartLoop(id, gap, s.Plan.Loops))
 }

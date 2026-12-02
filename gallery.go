@@ -123,6 +123,7 @@ type slotState struct {
 	bit  int    // which of the slot's two ids is live
 	key  string // content the live id holds; empty when unknown, which forces a store
 	path string // image path the live id shows; empty when it holds nothing usable
+	name string // cropKey of the entry the preview slot shows (slot 0 only)
 }
 
 // slotIDFor is the image id of slot under buffer bit.
@@ -264,6 +265,15 @@ type galleryModel struct {
 	animMode     animMode           // kitty frame playback for animated diagrams; animOff elsewhere
 	anim         animState
 
+	// A same-name republish keeps the previous preview up until its replacement
+	// is ready (see holdsPreview). holdSince is non-zero while it does,
+	// heldRaster is the replacement's static raster kept while its frames
+	// render, and holdFailed marks a failed vector render waiting on the
+	// zoomed decode.
+	holdSince  time.Time
+	heldRaster image.Image
+	holdFailed bool
+
 	// Transient one-line feedback (e.g. copy result), cleared on the next key.
 	status string
 
@@ -350,6 +360,14 @@ func ownerExitCmd(ownerGone <-chan struct{}) tea.Cmd {
 
 const galleryTickInterval = 1500 * time.Millisecond
 
+// previewHoldMax bounds a hold whose replacement render never returns; the tick
+// then releases it.
+const previewHoldMax = 10 * time.Second
+
+func holdExpired(since time.Time) bool {
+	return !since.IsZero() && time.Since(since) > previewHoldMax
+}
+
 // galleryTickCmd polls the manifest so the carousel auto-refreshes while the
 // plugin hook appends new images. It polls off the event loop and delivers a
 // tick only once the handler has something to act on: every delivered message
@@ -369,11 +387,12 @@ func galleryTickCmd(s *tickSnapshot, pane string) tea.Cmd {
 // against, republished after every Update so the polling goroutine sees
 // changes made by any message (reload, focus), not just by the tick.
 type tickSnapshot struct {
-	mu      sync.Mutex
-	bridged bool
-	visible bool
-	theme   string
-	mtime   int64
+	mu        sync.Mutex
+	bridged   bool
+	visible   bool
+	theme     string
+	mtime     int64
+	holdSince time.Time
 }
 
 func (s *tickSnapshot) publish(m galleryModel) {
@@ -381,7 +400,7 @@ func (s *tickSnapshot) publish(m galleryModel) {
 		return
 	}
 	s.mu.Lock()
-	s.bridged, s.visible, s.theme, s.mtime = m.bridged, m.visible, m.theme, m.mtime
+	s.bridged, s.visible, s.theme, s.mtime, s.holdSince = m.bridged, m.visible, m.theme, m.mtime, m.holdSince
 	s.mu.Unlock()
 }
 
@@ -389,8 +408,11 @@ func (s *tickSnapshot) publish(m galleryModel) {
 // the same comparisons it makes, cheapest (no tmux subprocess) first.
 func (s *tickSnapshot) stale(pane string) bool {
 	s.mu.Lock()
-	bridged, visible, theme, mtime := s.bridged, s.visible, s.theme, s.mtime
+	bridged, visible, theme, mtime, holdSince := s.bridged, s.visible, s.theme, s.mtime, s.holdSince
 	s.mu.Unlock()
+	if holdExpired(holdSince) {
+		return true
+	}
 	if manifestMtime(pane) != mtime || themestate.Detect() != theme {
 		return true
 	}
@@ -620,9 +642,19 @@ func (m *galleryModel) transmitView() {
 			m.repaintNeeded = true
 		}
 		st.key, st.path = keys[sl], paths[sl]
+		if sl == 0 {
+			st.name = cropKey(m.images[m.cursor])
+		}
 	}
 
-	if changed[0] {
+	if changed[0] && m.holdsPreview() {
+		// The slot keeps its stale key on purpose: settlePreview re-syncs it
+		// once the replacement is up.
+		if m.holdSince.IsZero() {
+			m.holdSince = time.Now()
+		}
+	} else if changed[0] {
+		m.clearHold()
 		m.cancelAnim()
 		m.stopAnim()
 		store(0, func() (string, bool) {
@@ -712,6 +744,62 @@ func (m *galleryModel) dropStore() {
 	m.mini.stored = minimapStamp{}
 	m.legend.stored = legendKey{}
 	m.anim.attached = animKey{}
+	m.clearHold()
+}
+
+// holdsPreview reports whether a changed preview should keep showing what it
+// shows: a same-name republish (a re-render or theme switch of the diagram on
+// screen) whose only immediate store would be the un-zoomed PNG while the
+// decode is pending, or would stop the running loop. The sharp raster and
+// frames swap in when they are ready (settlePreview).
+func (m *galleryModel) holdsPreview() bool {
+	st, e := m.slots[0], m.images[m.cursor]
+	return st.key != "" && st.path != "" && st.path != e.Path && e.Vector != "" &&
+		st.name == cropKey(e) &&
+		((m.curImg == nil && !m.crop.isFull()) || m.anim.attached != (animKey{}))
+}
+
+func (m *galleryModel) clearHold() {
+	m.holdSince, m.heldRaster, m.holdFailed = time.Time{}, nil, false
+}
+
+// settlePreview ends a hold once the replacement is on the preview's live id:
+// slot 0 now shows the current entry at the current framing.
+func (m *galleryModel) settlePreview() {
+	if m.holdSince.IsZero() {
+		return
+	}
+	e := m.images[m.cursor]
+	m.slots[0].key, m.slots[0].path, m.slots[0].name = m.previewKey(), e.Path, cropKey(e)
+	m.clearHold()
+}
+
+// releaseHold ends a hold whose replacement can't be shown sharp, falling back
+// to transmitView's bitmap store. While the zoomed decode is pending that store
+// would be the un-zoomed PNG, so the old preview stays up until it lands.
+func (m *galleryModel) releaseHold() tea.Cmd {
+	if m.curImg == nil && !m.crop.isFull() {
+		m.holdFailed = true
+		return nil
+	}
+	return m.dropHold()
+}
+
+// releaseFailedHold finishes a release that waited on the decode.
+func (m *galleryModel) releaseFailedHold() tea.Cmd {
+	if !m.holdFailed || m.holdSince.IsZero() {
+		return nil
+	}
+	return m.releaseHold()
+}
+
+// dropHold forgets the held preview and stores the current entry over it.
+func (m *galleryModel) dropHold() tea.Cmd {
+	m.stopAnim()
+	m.slots[0].key, m.slots[0].path = "", ""
+	m.clearHold()
+	m.lastTransmitSig = nil
+	return m.refreshView()
 }
 
 // restoreView re-stores the images and repaints. Every route back from a state
@@ -1098,22 +1186,40 @@ func (m galleryModel) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Kitty is already looping this framing; a static re-store would stop it.
 		key := m.previewAnimKey(msg.vector, msg.crop)
 		if key == m.anim.attached {
+			m.settlePreview()
 			return m, nil
 		}
-		// The raster IS the crop window (rendered at preview width), so fit it to
-		// the box and place it — no second crop. Reuses the per-pane zoom scratch
-		// file: Update is single-threaded and kitty fetches the t=f path when it
-		// parses the placement we emit right after, so a later render can't
-		// overwrite it mid-fetch.
-		src := writePNGEnc(m.zoomScratchPath(),
-			fitToBox(msg.raster, m.l.previewW*m.cellWpx(), m.l.previewH*m.cellHpx()),
-			m.images[m.cursor].Path, fastPNG.Encode)
-		fmt.Fprint(m.tty, transmitVirtual(m.previewID(), src, m.l.previewW, m.l.previewH)) //nolint:errcheck // best-effort tty escape-sequence write
-		// The a=T above replaced any frames under this id.
-		m.anim.attached = animKey{}
+		// A held loop keeps playing until the replacement's frames attach; nil
+		// means they are already rendering.
+		if !m.holdSince.IsZero() && msg.animates && m.animMode != animOff && m.visible {
+			m.heldRaster = msg.raster
+			return m, m.kickAnim(key, true)
+		}
+		m.storeVectorRaster(msg.raster)
+		m.settlePreview()
 		return m, m.kickAnim(key, msg.animates)
+	case vectorFailedMsg:
+		if m.holdSince.IsZero() || msg.vector != m.curVector() || msg.crop != m.crop {
+			return m, nil
+		}
+		return m, m.releaseHold()
 	case animReadyMsg:
+		if msg.set == nil {
+			// The frames failed to render. A held preview shows the replacement's
+			// static raster instead; elsewhere the failed framing stays in flight,
+			// so it isn't retried.
+			if msg.gen != m.anim.gen || m.holdSince.IsZero() || m.heldRaster == nil ||
+				msg.key != m.previewAnimKey(m.curVector(), m.crop) {
+				return m, nil
+			}
+			m.storeVectorRaster(m.heldRaster)
+			m.settlePreview()
+			return m, nil
+		}
 		m.attachAnim(msg)
+		if m.anim.attached == msg.key {
+			m.settlePreview()
+		}
 		return m, nil
 	case deleteCommitMsg:
 		if msg.gen != m.delGen || m.pending == nil {
@@ -1131,6 +1237,14 @@ func (m galleryModel) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Tick(countdownTick, func(time.Time) tea.Msg { return deleteCountdownMsg{msg.gen} })
 	case galleryTickMsg:
+		// A replacement whose render never returned must not keep the old
+		// preview up for good. This drops the hold even with the zoomed decode
+		// pending; the manifest and theme checks below re-fire next tick, since
+		// m.mtime is unchanged.
+		if holdExpired(m.holdSince) {
+			tracef("preview hold expired")
+			return m, tea.Batch(galleryTickCmd(m.tick, m.pane), m.dropHold(), m.kickVector())
+		}
 		// Frame policy (raw-vs-PNG, pan throttle) follows relay detection so a
 		// viewer opened locally and later watched through a lazytmux mirror (or
 		// the reverse) doesn't keep a stale policy from launch. Checked here
@@ -1245,7 +1359,7 @@ func (m galleryModel) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.curImg, m.curSize, m.curImgPath = nil, image.Point{}, ""
 			m.resetZoom()
 			m.syncMinimap()
-			return m, m.schedulePaint()
+			return m, tea.Batch(m.schedulePaint(), m.releaseFailedHold())
 		}
 		// curSize takes the decoded size, so a re-capture at the same path with
 		// new dimensions can't leave geometry and pixels disagreeing.
@@ -1253,14 +1367,15 @@ func (m galleryModel) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if bw, bh := m.previewBoxPx(); workingScale(msg.src, bw, bh) > msg.scale {
 			m.requestDecode() // the box grew while this decode ran
 		}
+		release := m.releaseFailedHold()
 		// Full crop: transmitView already stored the right frame from cachedPNG.
 		// d2 on kitty: every crop change scheduled a sharp resvg render of it; a
 		// bitmap re-store could overwrite that with a blurrier frame.
 		if m.crop.isFull() || (m.curVector() != "" && m.backend == backendKitty) {
-			return m, nil
+			return m, release
 		}
 		m.transmitPreviewOnly()
-		return m, m.schedulePaint()
+		return m, tea.Batch(m.schedulePaint(), release)
 	}
 	return m, nil
 }

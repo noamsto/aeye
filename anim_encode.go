@@ -28,6 +28,7 @@ type animFrame struct {
 type animPlan struct {
 	W, H   int
 	GapMS  int // per-frame gap in ms; 0 means animGapMS
+	Loops  int // plays before holding the last frame; 0 means forever
 	Frames []animFrame
 }
 

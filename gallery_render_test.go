@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -135,10 +136,12 @@ func TestAnimEscapes(t *testing.T) {
 	})
 
 	t.Run("start loop", func(t *testing.T) {
-		got := animStartLoop(7, 100)
-		want := "\x1b_Ga=a,i=7,q=2,r=1,z=100\x1b\\\x1b_Ga=a,i=7,q=2,s=3,v=1\x1b\\"
-		if got != want {
-			t.Errorf("animStartLoop =\n%q\nwant\n%q", got, want)
+		for _, tc := range []struct{ loops, v int }{{0, 1}, {-1, 1}, {1, 2}, {3, 4}, {animLoopsMax, animLoopsMax + 1}} {
+			got := animStartLoop(7, 100, tc.loops)
+			want := fmt.Sprintf("\x1b_Ga=a,i=7,q=2,r=1,z=100\x1b\\\x1b_Ga=a,i=7,q=2,s=3,v=%d\x1b\\", tc.v)
+			if got != want {
+				t.Errorf("animStartLoop(loops=%d) =\n%q\nwant\n%q", tc.loops, got, want)
+			}
 		}
 	})
 
@@ -168,7 +171,7 @@ func TestAnimEscapes(t *testing.T) {
 			animNewFrame(7, r1, "/tmp/b", false, animGapMS),
 			animEditFrame(7, 2, r2, "/tmp/b"),
 			animNewFrame(7, rf, "/tmp/b", true, animGapMS),
-			animStartLoop(7, animGapMS),
+			animStartLoop(7, animGapMS, 0),
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("animationStore =\n%q\nwant\n%q", got, want)
@@ -195,7 +198,7 @@ func TestAnimEscapes(t *testing.T) {
 			animNewFrameKeys(7, r1, "/tmp/b", false, animGapMS, z),
 			animEditFrameKeys(7, 2, r2, "/tmp/b", z),
 			animNewFrameKeys(7, rf, "/tmp/b", true, animGapMS, z),
-			animStartLoop(7, animGapMS),
+			animStartLoop(7, animGapMS, 0),
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("animationStore wire =\n%q\nwant\n%q", got, want)
@@ -217,7 +220,7 @@ func TestAnimEscapes(t *testing.T) {
 		s := &animSet{Root: "/tmp/r", Blob: "/tmp/b", Plan: animPlan{W: 64, H: 48, GapMS: 167,
 			Frames: []animFrame{{Full: true, Rects: []animRect{{W: 64, H: 48, Size: 12288}}}}}}
 		got := animationStore(7, s, 10, 5)
-		if want := animStartLoop(7, 167); got[len(got)-1] != want {
+		if want := animStartLoop(7, 167, 0); got[len(got)-1] != want {
 			t.Errorf("loop start = %q, want %q", got[len(got)-1], want)
 		}
 		if !strings.Contains(got[1], ",z=167;") {

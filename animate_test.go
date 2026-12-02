@@ -182,6 +182,36 @@ func animateDoc(durs ...string) []byte {
 	return smilDoc("", b.String())
 }
 
+func TestAnimLoops(t *testing.T) {
+	for _, tc := range []struct {
+		name, class string
+		want        int
+	}{
+		{"once", "aeye-once", 1},
+		{"three", "aeye-loops-3", 3},
+		{"zero is forever", "aeye-loops-0", 0},
+		{"absent", "connection", 0},
+		{"clamped", "aeye-loops-5000", animLoopsMax},
+		{"among other classes", "shape aeye-pulse aeye-loops-4 aeye-flow", 4},
+		{"once among other classes", "shape aeye-once", 1},
+		{"unparsable", "aeye-loops-x", 0},
+		{"empty count", "aeye-loops-", 0},
+		{"negative", "aeye-loops--2", 0},
+		{"prefix of another class", "aeye-onceish", 0},
+		{"first match wins", "aeye-loops-2 aeye-once", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svg := []byte(`<svg><g class="` + tc.class + `"/></svg>`)
+			if got := animLoops(svg); got != tc.want {
+				t.Errorf("animLoops(class=%q) = %d, want %d", tc.class, got, tc.want)
+			}
+		})
+	}
+	if got := animLoops([]byte(`<svg><g class="a"/><g class="aeye-loops-2"/><g class="aeye-once"/></svg>`)); got != 2 {
+		t.Errorf("first of several elements = %d, want 2", got)
+	}
+}
+
 func TestSmilLoopMS(t *testing.T) {
 	d2, err := compileD2SVG("a -> b: {style.animated: true}", "")
 	if err != nil {

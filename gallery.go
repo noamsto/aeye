@@ -124,6 +124,7 @@ type slotState struct {
 	key  string // content the live id holds; empty when unknown, which forces a store
 	path string // image path the live id shows; empty when it holds nothing usable
 	name string // cropKey of the entry the preview slot shows (slot 0 only)
+	w, h int    // preview cell size the live id was stored at (slot 0 only)
 }
 
 // slotIDFor is the image id of slot under buffer bit.
@@ -644,6 +645,7 @@ func (m *galleryModel) transmitView() {
 		st.key, st.path = keys[sl], paths[sl]
 		if sl == 0 {
 			st.name = cropKey(m.images[m.cursor])
+			st.w, st.h = m.l.previewW, m.l.previewH
 		}
 	}
 
@@ -755,7 +757,7 @@ func (m *galleryModel) dropStore() {
 func (m *galleryModel) holdsPreview() bool {
 	st, e := m.slots[0], m.images[m.cursor]
 	return st.key != "" && st.path != "" && st.path != e.Path && e.Vector != "" &&
-		st.name == cropKey(e) &&
+		st.name == cropKey(e) && st.w == m.l.previewW && st.h == m.l.previewH &&
 		((m.curImg == nil && !m.crop.isFull()) || m.anim.attached != (animKey{}))
 }
 
@@ -771,6 +773,7 @@ func (m *galleryModel) settlePreview() {
 	}
 	e := m.images[m.cursor]
 	m.slots[0].key, m.slots[0].path, m.slots[0].name = m.previewKey(), e.Path, cropKey(e)
+	m.slots[0].w, m.slots[0].h = m.l.previewW, m.l.previewH
 	m.clearHold()
 }
 
@@ -1189,9 +1192,17 @@ func (m galleryModel) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.settlePreview()
 			return m, nil
 		}
-		// A held loop keeps playing until the replacement's frames attach; nil
-		// means they are already rendering.
+		// A successful render supersedes an earlier failure.
+		m.holdFailed = false
+		// A held loop keeps playing until the replacement's frames attach.
 		if !m.holdSince.IsZero() && msg.animates && m.animMode != animOff && m.visible {
+			// Frames that already failed for this framing won't come again
+			// (kickAnim stays quiet while it is in flight), so show the raster.
+			if key == m.anim.failed {
+				m.storeVectorRaster(msg.raster)
+				m.settlePreview()
+				return m, nil
+			}
 			m.heldRaster = msg.raster
 			return m, m.kickAnim(key, true)
 		}
@@ -1205,6 +1216,9 @@ func (m galleryModel) handle(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.releaseHold()
 	case animReadyMsg:
 		if msg.set == nil {
+			if msg.gen == m.anim.gen {
+				m.anim.failed = msg.key
+			}
 			// The frames failed to render. A held preview shows the replacement's
 			// static raster instead; elsewhere the failed framing stays in flight,
 			// so it isn't retried.

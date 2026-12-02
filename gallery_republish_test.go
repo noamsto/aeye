@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 const hashC = "00112233445566aa"
@@ -168,7 +170,8 @@ func TestRepublishHoldsThenSwaps(t *testing.T) {
 			oldPath := zoomTo(t, m, dir, animFixtureSVG, tc.zoom)
 			oldID, oldKey := m.previewID(), m.anim.attached
 
-			from := rec.Len()
+			holdFrom := rec.Len()
+			from := holdFrom
 			tc.republish(t, dir, m)
 			if m.images[m.cursor].Path == oldPath {
 				t.Fatal("setup: the republish kept the preview path")
@@ -187,8 +190,18 @@ func TestRepublishHoldsThenSwaps(t *testing.T) {
 
 			from = rec.Len()
 			cmd := handleMsg(m, vectorReady(t, m))
-			if out := written(rec, from); previewStored(m, out) {
+			out = written(rec, from)
+			if previewStored(m, out) {
 				t.Errorf("vectorReadyMsg stored a static frame over the held loop: %q", out)
+			}
+			if bytes.Contains(out, []byte(animStop(oldID))) {
+				t.Error("vectorReadyMsg stopped the held loop before its replacement was ready")
+			}
+			if m.anim.attached != oldKey {
+				t.Errorf("attached = %+v after vectorReadyMsg, want the old loop %+v", m.anim.attached, oldKey)
+			}
+			if bytes.Contains(written(rec, holdFrom), []byte(deleteImage(oldID))) {
+				t.Error("the held preview's id was deleted during the hold")
 			}
 			if cmd == nil {
 				t.Fatal("vectorReadyMsg kicked no frame render")
@@ -580,5 +593,134 @@ func TestRepublishLateDecodeSettledKeepsLoop(t *testing.T) {
 	}
 	if m.anim.attached != amsg.key {
 		t.Errorf("attached = %+v, want %+v", m.anim.attached, amsg.key)
+	}
+}
+
+// TestRepublishSuccessSupersedesVectorFailure: a vector render that failed while
+// the decode was pending is superseded by a later successful one, so the decode
+// landing doesn't drop the hold and cancel the replacement's frames.
+func TestRepublishSuccessSupersedesVectorFailure(t *testing.T) {
+	animStub(t)
+	m, _ := newRepublishModel(t)
+	dir := t.TempDir()
+	zoomTo(t, m, dir, animFixtureSVG, true)
+	republishAnimated(t, dir, m, "flow", hashB)
+	if cmd := handleMsg(m, vectorFailedMsg{vector: m.curVector(), crop: m.crop}); cmd != nil {
+		t.Fatal("a failure with the decode pending released the hold")
+	}
+	if !m.holdFailed {
+		t.Fatal("setup: the failure did not mark the hold failed")
+	}
+
+	cmd := handleMsg(m, vectorReady(t, m))
+	if cmd == nil {
+		t.Fatal("vectorReadyMsg kicked no frame render")
+	}
+	*m = land(t, *m)
+	if m.holdSince.IsZero() {
+		t.Fatal("the decode landing released a hold whose replacement rendered")
+	}
+	amsg, ok := cmd().(animReadyMsg)
+	if !ok || amsg.set == nil {
+		t.Fatalf("frame render msg = %#v, want animReadyMsg with a set", amsg)
+	}
+	handleMsg(m, amsg)
+	if m.anim.attached != amsg.key || !m.holdSince.IsZero() {
+		t.Errorf("frames did not attach: attached %+v since %v, want %+v", m.anim.attached, m.holdSince, amsg.key)
+	}
+}
+
+// TestRepublishFailedFramingRequestedAgain: a framing whose frame render failed
+// is requested again after a pan away and back; kickAnim stays quiet for it, so
+// the held preview shows the static raster instead of waiting for the hold to
+// expire.
+func TestRepublishFailedFramingRequestedAgain(t *testing.T) {
+	animStub(t)
+	m, rec := newRepublishModel(t)
+	m.bridged = true
+	dir := t.TempDir()
+	oldPath := zoomTo(t, m, dir, animFixtureSVG, true)
+	old := animWireMaxBytes
+	animWireMaxBytes = 8
+	t.Cleanup(func() { animWireMaxBytes = old })
+
+	republishAnimated(t, dir, m, "flow", hashB)
+	requireHeld(t, m, true, oldPath)
+	if !m.crop.pansY() {
+		t.Fatalf("setup: crop %+v does not pan vertically", m.crop)
+	}
+	crop := m.crop
+	ready := vectorReady(t, m)
+	cmd := handleMsg(m, ready)
+	if cmd == nil {
+		t.Fatal("vectorReadyMsg kicked no frame render")
+	}
+	failed := cmd()
+	if failed == nil {
+		t.Fatal("the failed frame render delivered no message")
+	}
+
+	handleMsg(m, keyJ)
+	if m.crop == crop {
+		t.Fatal("setup: j did not pan")
+	}
+	handleMsg(m, failed)
+	if m.holdSince.IsZero() {
+		t.Fatal("the failed render of a framing no longer shown ended the hold")
+	}
+	handleMsg(m, tea.KeyPressMsg{Text: "k", Code: 'k'})
+	if m.crop != crop {
+		t.Fatalf("setup: k did not pan back, crop %+v want %+v", m.crop, crop)
+	}
+
+	from := rec.Len()
+	cmd = handleMsg(m, vectorReady(t, m))
+	if cmd != nil {
+		t.Error("vectorReadyMsg for the failed framing kicked another render")
+	}
+	if got, want := string(written(rec, from)), staticStore(m); got != want {
+		t.Errorf("vectorReadyMsg store:\n got %q\nwant %q", got, want)
+	}
+	if !m.holdSince.IsZero() {
+		t.Error("the hold stayed up after the static raster was stored")
+	}
+	if p := m.images[m.cursor].Path; m.slots[0].path != p {
+		t.Errorf("slot 0 shows %q, want %q", m.slots[0].path, p)
+	}
+}
+
+// TestRepublishResizeEndsHold: the held image is at the old cell size, so a
+// resize stores the current entry at the new one at once.
+func TestRepublishResizeEndsHold(t *testing.T) {
+	animStub(t)
+	m, rec := newRepublishModel(t)
+	dir := t.TempDir()
+	oldPath := zoomTo(t, m, dir, animFixtureSVG, true)
+	republishAnimated(t, dir, m, "flow", hashB)
+	requireHeld(t, m, true, oldPath)
+	if m.holdSince.IsZero() {
+		t.Fatal("setup: the republish did not hold")
+	}
+
+	l := computeLayout(m.width+20, m.height+6)
+	if l.previewW == m.l.previewW && l.previewH == m.l.previewH {
+		t.Fatal("setup: the resize keeps the preview size")
+	}
+	e := m.images[m.cursor]
+	cachedPNG(e.Path, l.previewW, l.previewH)
+	from := rec.Len()
+	handleMsg(m, tea.WindowSizeMsg{Width: m.width + 20, Height: m.height + 6})
+	if m.l.previewW != l.previewW || m.l.previewH != l.previewH {
+		t.Fatalf("layout %dx%d, want %dx%d", m.l.previewW, m.l.previewH, l.previewW, l.previewH)
+	}
+	out := written(rec, from)
+	if !previewStored(m, out) || !bytes.Contains(out, fmt.Appendf(nil, "c=%d,r=%d,", l.previewW, l.previewH)) {
+		t.Errorf("resize did not store the preview at %dx%d: %q", l.previewW, l.previewH, out)
+	}
+	if !m.holdSince.IsZero() {
+		t.Error("the hold survived the resize")
+	}
+	if m.slots[0].path != e.Path || m.slots[0].w != l.previewW || m.slots[0].h != l.previewH {
+		t.Errorf("slot 0 = %+v, want %q at %dx%d", m.slots[0], e.Path, l.previewW, l.previewH)
 	}
 }

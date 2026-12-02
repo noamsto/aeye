@@ -99,12 +99,13 @@ type animReadyMsg struct {
 // animState tracks the preview's animation: gen supersedes earlier renders,
 // cancel aborts the running one and inflight is the framing it renders, and
 // attached is the framing kitty is looping (zero when the preview holds a
-// static image).
+// static image) and failed the framing whose last render failed.
 type animState struct {
 	gen      uint64
 	cancel   context.CancelFunc
 	inflight animKey
 	attached animKey
+	failed   animKey
 }
 
 type animSetKey struct {
@@ -398,6 +399,7 @@ func (m *galleryModel) kickAnim(key animKey, animates bool) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.anim.cancel = cancel
 	m.anim.inflight = key
+	m.anim.failed = animKey{}
 	return renderAnimCmd(ctx, m.anim.gen, key, m.animMode)
 }
 

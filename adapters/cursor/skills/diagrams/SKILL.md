@@ -109,7 +109,9 @@ Set `style.animated: true` on the few edges that carry data or request flow
 (pipelines, request paths, event streams) so the eye follows them. Leave
 containment and structure edges static, and never animate every edge: motion
 everywhere is noise. Static is the default. The loop plays in the carousel on
-kitty only; elsewhere the diagram is static.
+kitty only; elsewhere the diagram is static. To play a fixed number of times,
+add `aeye-once` or `aeye-loops-N` to the shape's or edge's `class:` (details in
+`references/non-d2-producers.md`).
 
 ```d2
 direction: right

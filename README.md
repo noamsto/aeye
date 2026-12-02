@@ -219,8 +219,8 @@ class to any element of the SVG (in D2, `class: aeye-once` on a shape or edge;
 in hand-written SVG, `class="aeye-once"`): `aeye-once` plays the animation once
 and `aeye-loops-N` plays it N times (N from 1, clamped to 1000; `aeye-loops-0`
 or an unparsable N means infinite). Kitty holds the final frame after the last
-loop. It only affects an SVG that animates, and a re-attach (resize, theme
-switch, republish) replays the loops.
+loop. It only affects an SVG that animates, and a re-attach (resize, focus or
+window switch, theme switch, republish) replays the loops.
 
 Republishing a diagram under the same name while it is open keeps its current
 zoom and keeps the old loop running until the replacement is ready, so the

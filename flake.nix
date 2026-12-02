@@ -133,7 +133,7 @@
             pname = "aeye";
             version = releaseVersion;
             src = ./.;
-            vendorHash = "sha256-z1ZstWAh2cHPEn9WyFYSRy0zOlh0tEZrOCS0hRHOGW8=";
+            vendorHash = "sha256-cVUUITzICnSnZQ4r4tJOPO7zvYA4qBpkjZI2sxJbes0=";
             # Tests run once, under -race, in checks.go-gate.
             doCheck = false;
             ldflags = ["-X main.buildSuffix=${rev}"];

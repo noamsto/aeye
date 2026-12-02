@@ -529,6 +529,15 @@ func (m *galleryModel) transmitPreviewOnly() {
 	if m.curImg == nil && !m.crop.isFull() {
 		return
 	}
+	// This store replaces a held preview with the current entry. The slot key
+	// stays stale, as after any pan, but the path and name keep transmitView
+	// from holding again.
+	if !m.holdSince.IsZero() {
+		m.clearHold()
+		e := m.images[m.cursor]
+		m.slots[0].path, m.slots[0].name = e.Path, cropKey(e)
+		m.slots[0].w, m.slots[0].h = m.l.previewW, m.l.previewH
+	}
 	// The a=T replaces the image under the same id, frames and all.
 	m.cancelAnim()
 	m.anim.attached = animKey{}

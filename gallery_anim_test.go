@@ -250,6 +250,36 @@ func TestRenderAnimFrames(t *testing.T) {
 	}
 }
 
+func TestAnimFinite(t *testing.T) {
+	for _, tc := range []struct {
+		name, class string
+		wire        bool
+		want        string
+	}{
+		{"default is infinite", "", false, ",s=3,v=1\x1b"},
+		{"once", " aeye-once", false, ",s=3,v=2\x1b"},
+		{"three plays", " aeye-loops-3", false, ",s=3,v=4\x1b"},
+		{"zero is infinite", " aeye-loops-0", false, ",s=3,v=1\x1b"},
+		{"once over the wire", " aeye-once", true, ",s=3,v=2\x1b"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svg, _ := animStub(t)
+			data := strings.Replace(animFixtureSVG, `class="connection animated-connection`, `class="connection animated-connection`+tc.class, 1)
+			if err := os.WriteFile(svg, []byte(data), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
+				t.Fatal(err)
+			}
+			set := renderAnimFrames(context.Background(), svg, fullCrop(), 40, 30, animPartial, tc.wire)
+			if set == nil {
+				t.Fatal("renderAnimFrames = nil")
+			}
+			apcs := animationStore(7, set, 10, 5)
+			if last := apcs[len(apcs)-1]; !strings.Contains(last, tc.want) {
+				t.Errorf("last APC = %q, want it to contain %q", last, tc.want)
+			}
+		})
+	}
+}
+
 func TestAnimCachesConcurrent(t *testing.T) {
 	svg, _ := animStub(t)
 	var wg sync.WaitGroup
@@ -739,8 +769,14 @@ func TestAnimBridgedOverCapStaysStatic(t *testing.T) {
 		t.Fatal("animated vectorReadyMsg kicked no animation render")
 	}
 	from := rec.Len()
-	if msg := cmd(); msg != nil {
-		t.Fatalf("over-cap render produced %#v, want no set", msg)
+	msg, ok := cmd().(animReadyMsg)
+	if !ok || msg.set != nil {
+		t.Fatalf("over-cap render produced %#v, want an animReadyMsg with no set", msg)
+	}
+	inflight := m.anim.inflight
+	handleMsg(m, msg)
+	if m.anim.inflight != inflight {
+		t.Errorf("inflight = %+v, want the failed framing %+v kept so it isn't retried", m.anim.inflight, inflight)
 	}
 	if m.anim.attached != (animKey{}) {
 		t.Errorf("attached = %+v, want none", m.anim.attached)

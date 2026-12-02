@@ -323,26 +323,51 @@ type vectorReadyMsg struct {
 	animates bool // the SVG has animated edges or aeye-* hooks to play
 }
 
+// vectorFailedMsg reports that the render for vector at crop failed (it was not
+// cancelled), so a preview held for it stops waiting.
+type vectorFailedMsg struct {
+	vector string
+	crop   cropFrac
+}
+
 // renderVectorCmd rasterizes off the event loop (resvg subprocess) and decodes
-// the result, so the TUI never blocks on a render. Returns nil on any failure
-// and when ctx is cancelled.
+// the result, so the TUI never blocks on a render. Returns a vectorFailedMsg on
+// any failure and nil when ctx is cancelled.
 func renderVectorCmd(ctx context.Context, vector string, crop cropFrac, targetW int) tea.Cmd {
 	return func() tea.Msg {
 		out := renderVectorCtx(ctx, vector, crop, targetW)
-		if out == "" || ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return nil
+		}
+		failed := vectorFailedMsg{vector: vector, crop: crop}
+		if out == "" {
+			return failed
 		}
 		f, err := os.Open(out) //nolint:gosec // path is the user's own image/manifest file
 		if err != nil {
-			return nil
+			return failed
 		}
 		defer f.Close() //nolint:errcheck // read-only file or already-failing path; close error is not actionable
 		img, _, err := image.Decode(f)
 		if err != nil {
-			return nil
+			return failed
 		}
 		return vectorReadyMsg{vector: vector, crop: crop, raster: img, animates: vectorAnimates(vector)}
 	}
+}
+
+// storeVectorRaster places a sharp render on the preview. The raster IS the
+// crop window (rendered at preview width), so it is fitted to the box and
+// placed — no second crop. Reuses the per-pane zoom scratch file: Update is
+// single-threaded and kitty fetches the t=f path when it parses the placement
+// emitted right after, so a later render can't overwrite it mid-fetch.
+func (m *galleryModel) storeVectorRaster(raster image.Image) {
+	src := writePNGEnc(m.zoomScratchPath(),
+		fitToBox(raster, m.l.previewW*m.cellWpx(), m.l.previewH*m.cellHpx()),
+		m.images[m.cursor].Path, fastPNG.Encode)
+	fmt.Fprint(m.tty, transmitVirtual(m.previewID(), src, m.l.previewW, m.l.previewH)) //nolint:errcheck // best-effort tty escape-sequence write
+	// The a=T above replaced any frames under this id.
+	m.anim.attached = animKey{}
 }
 
 // vectorKickMsg fires after the debounce window; only the latest generation's

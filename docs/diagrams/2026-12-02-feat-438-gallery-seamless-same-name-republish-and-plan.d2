@@ -1,0 +1,18 @@
+direction: down
+
+tick: "gallery.go tick (1.5s)\nmanifest mtime changed"
+reload: "reload() -> transmitView()\nholdsPreview(): same name,\nzoom pending or loop running" {style.stroke: green}
+hold: "NEW hold: keep old preview + loop\nno cancelAnim / stopAnim / store" {style.stroke: green}
+kv: "vectorReadyMsg\nheld: keep raster, skip static a=T" {style.stroke: green}
+ka: "animReadyMsg\nattachAnim swaps frames atomically\nsettlePreview()" {style.stroke: green}
+fail: "NEW vectorFailedMsg /\nanimReadyMsg{set: nil}\nstore kept raster, settle" {style.stroke: green}
+exp: "NEW expiry via tickSnapshot.holdSince\n10s forced release" {style.stroke: green}
+loop: "animStartLoop(id, gap, loops)\nv=1 or loops+1 (NEW: aeye-once /\naeye-loops-N class)" {style.stroke: green}
+
+tick -> reload
+reload -> hold
+hold -> kv: "new raster ready"
+kv -> ka
+kv -> fail: "render failed"
+hold -> exp: "render never returns"
+ka -> loop

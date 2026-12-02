@@ -99,12 +99,13 @@ type animReadyMsg struct {
 // animState tracks the preview's animation: gen supersedes earlier renders,
 // cancel aborts the running one and inflight is the framing it renders, and
 // attached is the framing kitty is looping (zero when the preview holds a
-// static image).
+// static image) and failed the framing whose last render failed.
 type animState struct {
 	gen      uint64
 	cancel   context.CancelFunc
 	inflight animKey
 	attached animKey
+	failed   animKey
 }
 
 type animSetKey struct {
@@ -218,6 +219,7 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 	}
 	blob, plan := encodeAnim(frames, mode == animFull, wire)
 	plan.GapMS = animGapMS
+	plan.Loops = animLoops(data)
 	if loop := smilLoopMS(data); loop > 0 {
 		plan.GapMS = min(max(int(math.Round(float64(loop)/float64(n))), 20), 1500)
 	}
@@ -362,13 +364,16 @@ func straightAlpha(img *image.RGBA) *image.NRGBA {
 	return dst
 }
 
-// renderAnimCmd renders the frames for key off the event loop; a nil set
-// yields a nil msg, leaving the static preview in place.
+// renderAnimCmd renders the frames for key off the event loop. A failed render
+// yields an animReadyMsg with a nil set; a cancelled one yields a nil msg.
 func renderAnimCmd(ctx context.Context, gen uint64, key animKey, mode animMode) tea.Cmd {
 	return func() tea.Msg {
 		set := renderAnimFrames(ctx, key.vector, key.crop, key.boxW, key.boxH, mode, key.wire)
 		if set == nil {
-			return nil
+			if ctx.Err() != nil {
+				return nil
+			}
+			return animReadyMsg{gen: gen, key: key}
 		}
 		return animReadyMsg{gen: gen, key: key, set: set}
 	}
@@ -394,6 +399,7 @@ func (m *galleryModel) kickAnim(key animKey, animates bool) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.anim.cancel = cancel
 	m.anim.inflight = key
+	m.anim.failed = animKey{}
 	return renderAnimCmd(ctx, m.anim.gen, key, m.animMode)
 }
 
@@ -412,7 +418,7 @@ func (m *galleryModel) attachAnim(msg animReadyMsg) {
 		return
 	}
 	m.cancelAnim()
-	if msg.set == nil || !m.visible || m.backend != backendKitty || m.tty == nil ||
+	if !m.visible || m.backend != backendKitty || m.tty == nil ||
 		msg.key != m.previewAnimKey(m.curVector(), m.crop) {
 		return
 	}

@@ -17,6 +17,7 @@ const (
 	animFlowGap       = 12.0 // aeye-flow dot spacing, SVG user units
 	animPulseDepth    = 0.4  // aeye-pulse opacity 1 → 0.6
 	animGlowDepth     = 0.3  // aeye-glow brightness 1 → 1.3
+	animLoopsMax      = 1000 // aeye-loops-N upper bound
 )
 
 var (
@@ -27,11 +28,33 @@ var (
 	animOffsetRe    = regexp.MustCompile(`(stroke-dashoffset:\s*)(-?[\d.]+)`)
 )
 
+// animLoopsRe's lazy class prefix makes the first matching class win; a greedy
+// one would pick the last.
+var animLoopsRe = regexp.MustCompile(`class="(?:[^"]*?\s)??aeye-(?:(once)|loops-([^\s"]*))(?:\s|")`)
+
 // svgAnimates reports whether svg carries a D2 animated edge, an aeye-* class
 // hook or a standard SMIL/CSS animation, i.e. whether animFrameSVG can produce
 // distinct frames.
 func svgAnimates(svg []byte) bool {
 	return slices.ContainsFunc(animPathTagRe.FindAll(svg, -1), animEdgeRe.Match) || animHookRe.Match(svg) || smilAnimates(svg)
+}
+
+// animLoops returns how many times svg's animation plays, from the first
+// aeye-once or aeye-loops-N class; 0 means forever, which is also what an
+// absent, zero or unparsable count gives.
+func animLoops(svg []byte) int {
+	m := animLoopsRe.FindSubmatch(svg)
+	if m == nil {
+		return 0
+	}
+	if len(m[1]) > 0 {
+		return 1
+	}
+	n, err := strconv.Atoi(string(m[2]))
+	if err != nil || n < 0 {
+		return 0
+	}
+	return min(n, animLoopsMax)
 }
 
 // animFrameSVG returns loop frame k of n, with standard animations sampled at

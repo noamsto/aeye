@@ -214,6 +214,18 @@ Anything unsupported (`<animateMotion>`, spline or paced timing, other
 selectors) stays at its static first state, as does a pathological file (over
 4 MiB, over 256 animations, over 64 KiB of CSS, malformed XML).
 
+Animations loop forever by default. To play a fixed number of times, add a CSS
+class to any element of the SVG (in D2, `class: aeye-once` on a shape or edge;
+in hand-written SVG, `class="aeye-once"`): `aeye-once` plays the animation once
+and `aeye-loops-N` plays it N times (N from 1, clamped to 1000; `aeye-loops-0`
+or an unparsable N means infinite). Kitty holds the final frame after the last
+loop. It only affects an SVG that animates, and a re-attach (resize, focus or
+window switch, theme switch, republish) replays the loops.
+
+Republishing a diagram under the same name while it is open keeps its current
+zoom and keeps the old loop running until the replacement is ready, so the
+update swaps in without a flash back to fit or a static frame.
+
 ### Rendering a diagram without the carousel
 
 `aeye render` runs the same D2 pipeline as a standalone renderer, with no

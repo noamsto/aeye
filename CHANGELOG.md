@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.2](https://github.com/noamsto/aeye/compare/v1.14.1...v1.14.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **carousel:** play animations in mirrored sessions ([#433](https://github.com/noamsto/aeye/issues/433)) ([2cf0ec9](https://github.com/noamsto/aeye/commit/2cf0ec98e4b63b1e2fc994110623399eb68702c3))
+
 ## [1.14.1](https://github.com/noamsto/aeye/compare/v1.14.0...v1.14.1) (2026-12-01)
 
 

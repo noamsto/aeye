@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.15.0](https://github.com/noamsto/aeye/compare/v1.14.2...v1.15.0) (2026-12-02)
+
+
+### Features
+
+* **gallery:** seamless same-name republish and play-once animations ([#439](https://github.com/noamsto/aeye/issues/439)) ([9f9a9f5](https://github.com/noamsto/aeye/commit/9f9a9f58fc799635bfb81631b649a9470f3f5511))
+
 ## [1.14.2](https://github.com/noamsto/aeye/compare/v1.14.1...v1.14.2) (2026-12-02)
 
 

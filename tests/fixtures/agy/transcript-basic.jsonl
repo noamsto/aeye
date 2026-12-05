@@ -1,0 +1,9 @@
+{"type":"USER_INPUT","created_at":"2026-12-01T10:00:00Z","content":"draw diagram"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T10:00:01Z","tool_calls":[{"name":"write_file","args":{"Path":"\"WORKDIR/diagram.d2\""}}]}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T10:00:02Z","tool_calls":[{"name":"read_file","args":{"Path":"\"PNGPATH\""}}]}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T10:00:02Z","tool_calls":[{"name":"read_file","args":{"Path":"\"READD2PATH\""}}]}
+{"type":"GENERIC","created_at":"2026-12-01T10:00:02Z","content":"Created At: 2026-12-01T10:00:02Z\nCompleted At: 2026-12-01T10:00:02Z\nShowing lines 1-2 of 2\n1: see DECOYPATH for details"}
+{"type":"GENERIC","created_at":"2026-12-01T10:00:03Z","content":"Created At: 2026-12-01T10:00:03Z\nCompleted At: 2026-12-01T10:00:03Z\nCommand exited with code 0.\n\nCommand output:\nsaved to SHOTPATH\n"}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T10:00:04Z","tool_calls":[{"name":"read_file","args":{"Path":"\"D2ARTPATH\""}}]}
+{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T10:00:05Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"echo decoy-marker.png"}}]}
+{"type":"PLANNER_RESPONSE","tool_calls":[{"name":"read_file","args":{"Path":"\"truncated-tail-marker.png

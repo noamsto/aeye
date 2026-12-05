@@ -120,6 +120,23 @@ The package registers aeye's hookyard handlers (capture + diagram rendering +
 session guidance) and the `image-gallery` / `diagrams` skills. Open the
 carousel with `/aeye` inside pi or `tmux-claude-images` from the shell.
 
+**Antigravity CLI (`agy`)** (hooks register through
+[hookyard](https://github.com/noamsto/hookyard) from `adapters/agy/hookyard.json`,
+and skills ship as a plugin at `adapters/agy/plugin/`). On Nix, import
+`aeye.homeModules.default` next to hookyard's module and set
+`programs.aeye.agy.enable = true;`. Without Nix, copy the plugin and install the
+manifest:
+
+```bash
+mkdir -p ~/.gemini/config/plugins
+cp -rL <path-to-aeye>/adapters/agy/plugin ~/.gemini/config/plugins/aeye
+sed "s|/ADAPTER_DIR|<path-to-aeye>/adapters/agy|" <path-to-aeye>/adapters/agy/hookyard.json > ~/.config/aeye-agy-hookyard.json
+hookyard install --manifest ~/.config/aeye-agy-hookyard.json
+```
+
+See [`adapters/agy/README.md`](adapters/agy/README.md#install) for details and
+smoke steps.
+
 > 📖 **Step-by-step, agent-friendly guide:** [`docs/INSTALL.md`](docs/INSTALL.md)
 > — host check, both entrypoints, plugin, optional deps, and a smoke test, each
 > with a verification command.

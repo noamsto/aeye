@@ -1,0 +1,9 @@
+{
+  "handlers": [
+    {"id": "aeye-agy-diagram-guidance", "exec": "/ADAPTER_DIR/handlers/diagram-guidance.sh", "events": ["session_start"], "engines": ["agy"]},
+    {"id": "aeye-agy-session-reset", "exec": "/ADAPTER_DIR/handlers/session-reset.sh", "events": ["session_start"], "engines": ["agy"]},
+    {"id": "aeye-agy-session-backfill", "exec": "/ADAPTER_DIR/handlers/session-backfill.sh", "events": ["session_start"], "engines": ["agy"], "lane": "fire_and_forget"},
+    {"id": "aeye-agy-images", "exec": "/ADAPTER_DIR/handlers/images.sh", "events": ["post_tool"], "engines": ["agy"], "match": ["Read", "Write", "Bash"]},
+    {"id": "aeye-agy-diagrams", "exec": "/ADAPTER_DIR/handlers/diagrams.sh", "events": ["post_tool"], "engines": ["agy"], "match": ["Write"], "timeout_ms": 4300}
+  ]
+}

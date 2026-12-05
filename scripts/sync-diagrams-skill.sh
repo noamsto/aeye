@@ -10,6 +10,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 src="$root/adapters/core/skills/diagrams"
 
 declare -A dest=(
+	["agy"]="$root/adapters/agy/plugin/skills/diagrams"
 	["claude-code"]="$root/adapters/claude-code/plugin/skills/diagrams"
 	["codex"]="$root/adapters/codex/plugin/skills/diagrams"
 	["cursor"]="$root/adapters/cursor/skills/diagrams"

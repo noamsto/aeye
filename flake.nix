@@ -14,31 +14,52 @@
 
       systems = ["x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin"];
 
-      # Home Manager module for the Cursor adapter. The hookyard manifest is
-      # contributed only when hookyard's own module is imported (aeye never
-      # runs `hookyard install` and does not take hookyard as an input); the
-      # skills are linked either way. The checked-in manifest holds a
-      # /ADAPTER_DIR placeholder because hookyard needs absolute exec paths
-      # that exist at activation, which only the store path can supply.
+      # Home Manager module for the Cursor and agy adapters. Each hookyard
+      # manifest is contributed only when hookyard's own module is imported
+      # (aeye never runs `hookyard install` and does not take hookyard as an
+      # input); the skills/plugin are installed either way. Each checked-in
+      # manifest holds a /ADAPTER_DIR placeholder because hookyard needs
+      # absolute exec paths that exist at activation, which only the store path
+      # can supply.
       flake.homeModules.default = {
+        config,
         lib,
         pkgs,
         options,
         ...
       }: let
-        adapter = ./adapters/cursor;
-        manifest = pkgs.writeText "aeye-cursor-hookyard.json" (
-          builtins.replaceStrings ["/ADAPTER_DIR"] ["${adapter}"] (builtins.readFile ./adapters/cursor/hookyard.json)
+        cursorAdapter = ./adapters/cursor;
+        cursorManifest = pkgs.writeText "aeye-cursor-hookyard.json" (
+          builtins.replaceStrings ["/ADAPTER_DIR"] ["${cursorAdapter}"] (builtins.readFile ./adapters/cursor/hookyard.json)
         );
+        agyAdapter = ./adapters/agy;
+        agyPlugin = ./adapters/agy/plugin;
+        agyManifest = pkgs.writeText "aeye-agy-hookyard.json" (
+          builtins.replaceStrings ["/ADAPTER_DIR"] ["${agyAdapter}"] (builtins.readFile ./adapters/agy/hookyard.json)
+        );
+        hasHookyard = options ? programs && options.programs ? hookyard;
       in {
+        options.programs.aeye.agy.enable =
+          lib.mkEnableOption "the aeye Antigravity CLI (agy) adapter";
+
         config = lib.mkMerge [
-          (lib.optionalAttrs (options ? programs && options.programs ? hookyard) {
-            programs.hookyard.manifests = [manifest];
+          (lib.optionalAttrs hasHookyard {
+            programs.hookyard.manifests =
+              [cursorManifest]
+              ++ lib.optional config.programs.aeye.agy.enable agyManifest;
           })
           {
-            home.file.".cursor/skills/aeye-diagrams".source = "${adapter}/skills/diagrams";
-            home.file.".cursor/skills/aeye-image-gallery".source = "${adapter}/skills/image-gallery";
+            home.file.".cursor/skills/aeye-diagrams".source = "${cursorAdapter}/skills/diagrams";
+            home.file.".cursor/skills/aeye-image-gallery".source = "${cursorAdapter}/skills/image-gallery";
           }
+          (lib.mkIf config.programs.aeye.agy.enable {
+            home.activation.aeyeAgyPlugin = lib.hm.dag.entryAfter ["writeBoundary"] ''
+              run rm -rf "$HOME/.gemini/config/plugins/aeye"
+              run mkdir -p "$HOME/.gemini/config/plugins"
+              run cp -rL ${agyPlugin} "$HOME/.gemini/config/plugins/aeye"
+              run chmod -R u+w "$HOME/.gemini/config/plugins/aeye"
+            '';
+          })
         ];
       };
 

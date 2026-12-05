@@ -119,6 +119,10 @@ build-pi-plugin:
 sync-cursor-core:
     cp adapters/core/manifest-extract.sh adapters/core/manifest-lifecycle.sh adapters/cursor/scripts/core/
 
+# Re-vendor core/ into the agy adapter (its handlers ship their own copy).
+sync-agy-core:
+    cp adapters/core/manifest-extract.sh adapters/core/manifest-lifecycle.sh adapters/agy/scripts/core/
+
 # Format Go sources
 fmt:
     gofmt -w .

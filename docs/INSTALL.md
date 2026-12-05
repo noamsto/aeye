@@ -179,6 +179,28 @@ is keyed by the pi session id (exported as `$AEYE_SESSION_ID` by the `/aeye`
 command's exec script), and diagrams need `resvg` (`aeye` embeds the d2
 compiler).
 
+### Antigravity CLI (`agy`)
+
+Capture registers through [hookyard](https://github.com/noamsto/hookyard) from
+`adapters/agy/hookyard.json`, and the `diagrams` / `image-gallery` skills ship as
+an `agy` plugin at `adapters/agy/plugin/`. On Nix, import
+`aeye.homeModules.default` beside hookyard's module and set
+`programs.aeye.agy.enable = true;` (it contributes the manifest to
+`programs.hookyard.manifests` and installs the plugin into
+`~/.gemini/config/plugins/aeye`). Without Nix:
+
+```bash
+mkdir -p ~/.gemini/config/plugins
+cp -rL <path-to-aeye>/adapters/agy/plugin ~/.gemini/config/plugins/aeye
+sed "s|/ADAPTER_DIR|<path-to-aeye>/adapters/agy|" <path-to-aeye>/adapters/agy/hookyard.json > ~/.config/aeye-agy-hookyard.json
+hookyard install --manifest ~/.config/aeye-agy-hookyard.json
+```
+
+Pass every manifest on the machine to the one `hookyard install` (repeat
+`--manifest`): a separate run strips the previous run's rows. See
+[`adapters/agy/README.md`](../adapters/agy/README.md) for smoke steps and
+limitations.
+
 ## Step 4 — Smoke test
 
 1. Cause an image to be captured — e.g. have the session `Read` any

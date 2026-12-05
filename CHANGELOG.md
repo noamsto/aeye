@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.16.0](https://github.com/noamsto/aeye/compare/v1.15.0...v1.16.0) (2026-12-05)
+
+
+### Features
+
+* **agy:** add Antigravity CLI adapter plugin and hookyard handlers ([#443](https://github.com/noamsto/aeye/issues/443)) ([955c714](https://github.com/noamsto/aeye/commit/955c714bb3bd1213e8071e7db3db0a92125bd521))
+
 ## [1.15.0](https://github.com/noamsto/aeye/compare/v1.14.2...v1.15.0) (2026-12-02)
 
 

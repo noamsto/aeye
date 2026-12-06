@@ -146,14 +146,15 @@ func cropAtMagnification(mag, cx, cy, frac float64) cropFrac {
 
 // usesBoxFitZoom reports whether zoomBy should use the box-fit magnification
 // model rather than scale the crop uniformly: whenever the image size is known
-// and the crop is not within a focused region frame's size (judged by size and shape, never position, so panning can't flip the model). Inside a frame the
-// zoom is relative to its own framing (see zoomFloor), so a too-tall frame's
-// letterboxed strip keeps its shape. Once zoom-out grows the crop past the
-// frame, the strip would otherwise keep scaling uniformly and never refill the
-// box, so the box-fit model takes over. zoomMagnification reads any such crop
-// correctly provided its magnification never exceeds zoomBy's maxMag, else the
-// first zoom-in would zoom out; zoomBy's maxMag never drops below the current magnification,
-// and exitRegions resets the crop and rememberCrop never stores it.
+// and the crop is not within a focused region frame's size and shape (never its
+// position, so panning can't flip the model). Inside a frame the zoom is
+// relative to its own framing (see zoomFloor), so a too-tall frame's letterboxed
+// strip keeps its shape. Once zoom-out grows the crop past the frame, the strip
+// would otherwise keep scaling uniformly and never refill the box, so the
+// box-fit model takes over. zoomMagnification reads any such crop correctly:
+// zoomBy's maxMag never drops below the current magnification, so the first
+// zoom-in can't zoom out. exitRegions resets the crop and rememberCrop never
+// stores it.
 func (m *galleryModel) usesBoxFitZoom() bool {
 	if m.curSize == (image.Point{}) {
 		return false
@@ -171,8 +172,8 @@ func (m *galleryModel) usesBoxFitZoom() bool {
 }
 
 // zoomBy moves the crop one zoom step (factor > 1 zooms in). Beyond a focused
-// region frame's size (usesBoxFitZoom) it models on-screen magnification of the rest
-// view: the box-bound axis shrinks by 1/factor each step while the other stays
+// region frame's size (usesBoxFitZoom) it models on-screen magnification of the
+// rest view: the box-bound axis shrinks by 1/factor each step while the other stays
 // at the full image extent and grows into its own letterbox, until its rendered
 // size reaches the box — only then do both axes shrink together, aspect pinned to
 // the box's (packed). That avoids both past regressions: scaling a same-aspect

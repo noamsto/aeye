@@ -146,23 +146,34 @@ func cropAtMagnification(mag, cx, cy, frac float64) cropFrac {
 
 // usesBoxFitZoom reports whether zoomBy should use the box-fit magnification
 // model rather than scale the crop uniformly: whenever the image size is known
-// and no region frame is focused. A focused frame zooms relative to its own
-// framing instead (see zoomFloor). Outside one, zoomMagnification reads any crop
-// correctly — whether shaped for this box or left over from another — provided
-// its magnification never exceeds zoomBy's maxMag, else the first zoom-in would
-// zoom out. Only region framing can exceed it, and exitRegions resets the crop
-// and rememberCrop never stores it.
+// and the crop is not within a focused region frame's size and shape (never its
+// position, so panning can't flip the model). Inside a frame the zoom is
+// relative to its own framing (see zoomFloor), so a too-tall frame's letterboxed
+// strip keeps its shape. Once zoom-out grows the crop past the frame, the strip
+// would otherwise keep scaling uniformly and never refill the box, so the
+// box-fit model takes over. zoomMagnification reads any such crop correctly:
+// zoomBy's maxMag never drops below the current magnification, so the first
+// zoom-in can't zoom out. exitRegions resets the crop and rememberCrop never
+// stores it.
 func (m *galleryModel) usesBoxFitZoom() bool {
 	if m.curSize == (image.Point{}) {
 		return false
 	}
-	_, framed := m.focusedFrame()
-	return !framed
+	frame, framed := m.focusedFrame()
+	const eps = 1e-9
+	if !framed || m.crop.isFull() {
+		return true // a full frame is the rest view
+	}
+	// Shape matters as well as size: a frame clamped to full width is larger than
+	// the packed crops a zoom-out then produces, yet they are not its shape.
+	sameShape := math.Abs(m.crop.w()*frame.h()-frame.w()*m.crop.h()) < eps
+	inFrame := m.crop.w() <= frame.w()+eps && m.crop.h() <= frame.h()+eps && sameShape
+	return !inFrame
 }
 
-// zoomBy moves the crop one zoom step (factor > 1 zooms in). Outside a focused
-// region frame (usesBoxFitZoom) it models on-screen magnification of the rest
-// view: the box-bound axis shrinks by 1/factor each step while the other stays
+// zoomBy moves the crop one zoom step (factor > 1 zooms in). Beyond a focused
+// region frame's size (usesBoxFitZoom) it models on-screen magnification of the
+// rest view: the box-bound axis shrinks by 1/factor each step while the other stays
 // at the full image extent and grows into its own letterbox, until its rendered
 // size reaches the box — only then do both axes shrink together, aspect pinned to
 // the box's (packed). That avoids both past regressions: scaling a same-aspect
@@ -177,12 +188,12 @@ func (m *galleryModel) usesBoxFitZoom() bool {
 // resize (or split-axis flip) leaves the crop alone and the next step re-packs
 // it for the new box. Zoom-out from a stale crop can therefore never magnify.
 //
-// A focused region frame (Tab) instead scales uniformly about its center with
-// aspect preserved.
+// While the crop is within a focused region frame's size it instead scales
+// uniformly about its center with aspect preserved.
 func (m *galleryModel) zoomBy(factor float64) {
 	if m.usesBoxFitZoom() {
 		frac := boxAspectFrac(m.curSize.X, m.curSize.Y, m.l.previewW*m.cellWpx(), m.l.previewH*m.cellHpx())
-		maxMag := max(1/m.zoomFloor(), frac, 1/frac)
+		maxMag := max(1/m.zoomFloor(), frac, 1/frac, zoomMagnification(m.crop, frac))
 		mag := min(zoomMagnification(m.crop, frac)*factor, maxMag)
 		if mag <= 1 {
 			m.crop = fullCrop()

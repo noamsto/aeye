@@ -112,3 +112,21 @@ func TestZoomAfterFullWidthRegionClickFillsBox(t *testing.T) {
 		t.Errorf("zoom-in left a letterboxed crop %+v", m.crop)
 	}
 }
+
+// A container wrapping the whole diagram frames to fullCrop: that is the rest
+// view, so zoom-in must follow the rest-view model rather than scale uniformly.
+func TestZoomAfterWholeDiagramRegionClickFillsBox(t *testing.T) {
+	m := diagramModel(600, 900, fullCrop(), nil, -1)
+	m.regions = newRegionTree([]region{
+		{path: "C", x0: 0.01, y0: 0.01, x1: 0.99, y1: 0.99},
+		{path: "C.leaf", x0: 0.02, y0: 0.02, x1: 0.98, y1: 0.98},
+	})
+	pr := m.previewRect()
+	m.regionClick(pr.x+pr.w/2, pr.y+pr.h/2)
+	for range 10 {
+		m.zoomBy(zoomStep)
+	}
+	if !m.cropFillsBox() {
+		t.Errorf("zoom-in left a letterboxed crop %+v", m.crop)
+	}
+}

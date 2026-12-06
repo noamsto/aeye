@@ -146,7 +146,7 @@ func cropAtMagnification(mag, cx, cy, frac float64) cropFrac {
 
 // usesBoxFitZoom reports whether zoomBy should use the box-fit magnification
 // model rather than scale the crop uniformly: whenever the image size is known
-// and the crop is not within a focused region frame's size (judged by size, not position, so panning can't flip the model). Inside a frame the
+// and the crop is not within a focused region frame's size (judged by size and shape, never position, so panning can't flip the model). Inside a frame the
 // zoom is relative to its own framing (see zoomFloor), so a too-tall frame's
 // letterboxed strip keeps its shape. Once zoom-out grows the crop past the
 // frame, the strip would otherwise keep scaling uniformly and never refill the
@@ -160,8 +160,8 @@ func (m *galleryModel) usesBoxFitZoom() bool {
 	}
 	frame, framed := m.focusedFrame()
 	const eps = 1e-9
-	if !framed {
-		return true
+	if !framed || m.crop.isFull() {
+		return true // a full frame is the rest view
 	}
 	// Shape matters as well as size: a frame clamped to full width is larger than
 	// the packed crops a zoom-out then produces, yet they are not its shape.

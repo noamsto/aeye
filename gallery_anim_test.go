@@ -129,7 +129,7 @@ func logLines(t *testing.T, log string) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return bytes.Count(data, []byte("\n"))
+	return len(completeLines(data))
 }
 
 func exists(path string) bool {

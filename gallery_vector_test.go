@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -331,16 +332,16 @@ func completeLines(data []byte) []string {
 func TestCompleteLines(t *testing.T) {
 	for _, tc := range []struct {
 		in   string
-		want int
+		want []string
 	}{
-		{"", 0},
-		{"123 a", 0},
-		{"123 a\n", 1},
-		{"123 a\n456", 1},
-		{"123 a\n456 b\n", 2},
+		{"", nil},
+		{"123 a", nil},
+		{"123 a\n", []string{"123 a"}},
+		{"123 a\n456", []string{"123 a"}},
+		{"123 a\n456 b\n", []string{"123 a", "456 b"}},
 	} {
-		if got := len(completeLines([]byte(tc.in))); got != tc.want {
-			t.Errorf("completeLines(%q) = %d lines, want %d", tc.in, got, tc.want)
+		if got := completeLines([]byte(tc.in)); !slices.Equal(got, tc.want) {
+			t.Errorf("completeLines(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
@@ -353,7 +354,11 @@ func (st blockingStub) waitStarts(t *testing.T, n int) int {
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(st.log); err == nil { //nolint:gosec // temp-dir path
 			if lines := completeLines(data); len(lines) >= n {
-				pid, err := strconv.Atoi(strings.Fields(lines[n-1])[0])
+				fields := strings.Fields(lines[n-1])
+				if len(fields) == 0 { // a complete line with no pid is a broken log, not a late start
+					t.Fatalf("stub log line %d has no pid: %q", n, lines[n-1])
+				}
+				pid, err := strconv.Atoi(fields[0])
 				if err != nil {
 					t.Fatal(err)
 				}

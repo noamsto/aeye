@@ -323,7 +323,8 @@ func (st blockingStub) unblock(t *testing.T) {
 
 // completeLines returns the newline-terminated lines of data: a byte stream
 // still being appended to ends in a partial or empty element, which has not
-// been fully written and must not be counted.
+// been fully written and must not be counted. Blank lines are kept in place;
+// waitStarts is what rejects a line with no pid.
 func completeLines(data []byte) []string {
 	parts := strings.Split(string(data), "\n")
 	return parts[:len(parts)-1]
@@ -339,6 +340,7 @@ func TestCompleteLines(t *testing.T) {
 		{"123 a\n", []string{"123 a"}},
 		{"123 a\n456", []string{"123 a"}},
 		{"123 a\n456 b\n", []string{"123 a", "456 b"}},
+		{"\n123 a\n", []string{"", "123 a"}},
 	} {
 		if got := completeLines([]byte(tc.in)); !slices.Equal(got, tc.want) {
 			t.Errorf("completeLines(%q) = %q, want %q", tc.in, got, tc.want)

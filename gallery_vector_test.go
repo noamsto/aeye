@@ -320,6 +320,31 @@ func (st blockingStub) unblock(t *testing.T) {
 	}
 }
 
+// completeLines returns the newline-terminated lines of data: a byte stream
+// still being appended to ends in a partial or empty element, which has not
+// been fully written and must not be counted.
+func completeLines(data []byte) []string {
+	parts := strings.Split(string(data), "\n")
+	return parts[:len(parts)-1]
+}
+
+func TestCompleteLines(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{
+		{"", 0},
+		{"123 a", 0},
+		{"123 a\n", 1},
+		{"123 a\n456", 1},
+		{"123 a\n456 b\n", 2},
+	} {
+		if got := len(completeLines([]byte(tc.in))); got != tc.want {
+			t.Errorf("completeLines(%q) = %d lines, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
 // waitStarts waits until the stub has been launched n times and returns the pid
 // of the latest launch.
 func (st blockingStub) waitStarts(t *testing.T, n int) int {
@@ -327,7 +352,7 @@ func (st blockingStub) waitStarts(t *testing.T, n int) int {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(st.log); err == nil { //nolint:gosec // temp-dir path
-			if lines := strings.Split(strings.TrimSpace(string(data)), "\n"); len(lines) >= n {
+			if lines := completeLines(data); len(lines) >= n {
 				pid, err := strconv.Atoi(strings.Fields(lines[n-1])[0])
 				if err != nil {
 					t.Fatal(err)

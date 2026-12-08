@@ -1,0 +1,22 @@
+direction: down
+test: "gallery tests\nTestKickVector* / TestRenderVectorCtxCancelKillsInFlight"
+wait: "blockingStub.waitStarts(t, n)\npoll 10ms, 5s deadline"
+stub: |
+  AEYE_RESVG stub script
+  for a; do out=$a; done
+  echo '$$ $*' >> calls.log
+|
+log: "calls.log in t.TempDir()\nfile exists before its first byte" { class: warn }
+split: "strings.Split(strings.TrimSpace(data), newline)" { class: warn }
+count: "len(lines) >= n\nempty log -> one empty element = 1 line" { class: warn }
+pid: "strings.Fields(lines[n-1])[0]" { class: warn }
+boom: "panic: index out of range [0] with length 0" { class: warn }
+dead: "processDead(pid) -> Signal(0)\nneeds the real pid of launch n" { style.stroke-dash: 3 }
+test -> wait: "waits for n launches"
+wait -> log: "os.ReadFile"
+stub -> log: "one O_APPEND write"
+log -> split: "bytes as soon as the file exists"
+split -> count
+count -> pid: "counts a half-written line"
+pid -> boom: "the empty element has no fields"
+pid -> dead: "healthy log only" { style.stroke-dash: 3 }

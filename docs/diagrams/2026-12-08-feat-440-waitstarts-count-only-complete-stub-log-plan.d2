@@ -1,0 +1,16 @@
+direction: down
+test: "gallery tests\nTestKickVector* / TestRenderVectorCtxCancelKillsInFlight"
+wait: "blockingStub.waitStarts(t, n)\npoll 10ms, 5s deadline, same messages"
+log: "calls.log in t.TempDir()"
+complete: "completeLines(data)\nSplit on newline, drop the last element\nblank lines kept in place" { class: good }
+count: "len(lines) >= n\nempty or half-written log -> keep polling" { class: good }
+fields: "fields := strings.Fields(lines[n-1])\nno fields -> t.Fatalf, never indexed" { class: good }
+pid: "strconv.Atoi(fields[0]) -> pid\nprocessDead(pid) kills the right launch" { class: good }
+unit: "TestCompleteLines\nasserts the elements, incl. a leading blank line" { class: good }
+test -> wait
+wait -> log: "os.ReadFile"
+log -> complete
+complete -> count
+count -> fields: "line n-1 is newline-terminated"
+fields -> pid
+unit -> complete: "counts checked without a real stub" { style.stroke-dash: 3 }

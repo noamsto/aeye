@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -320,6 +321,33 @@ func (st blockingStub) unblock(t *testing.T) {
 	}
 }
 
+// completeLines returns the newline-terminated lines of data: a byte stream
+// still being appended to ends in a partial or empty element, which has not
+// been fully written and must not be counted. Blank lines are kept in place;
+// waitStarts is what rejects a line with no pid.
+func completeLines(data []byte) []string {
+	parts := strings.Split(string(data), "\n")
+	return parts[:len(parts)-1]
+}
+
+func TestCompleteLines(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want []string
+	}{
+		{"", nil},
+		{"123 a", nil},
+		{"123 a\n", []string{"123 a"}},
+		{"123 a\n456", []string{"123 a"}},
+		{"123 a\n456 b\n", []string{"123 a", "456 b"}},
+		{"\n123 a\n", []string{"", "123 a"}},
+	} {
+		if got := completeLines([]byte(tc.in)); !slices.Equal(got, tc.want) {
+			t.Errorf("completeLines(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 // waitStarts waits until the stub has been launched n times and returns the pid
 // of the latest launch.
 func (st blockingStub) waitStarts(t *testing.T, n int) int {
@@ -327,8 +355,12 @@ func (st blockingStub) waitStarts(t *testing.T, n int) int {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(st.log); err == nil { //nolint:gosec // temp-dir path
-			if lines := strings.Split(strings.TrimSpace(string(data)), "\n"); len(lines) >= n {
-				pid, err := strconv.Atoi(strings.Fields(lines[n-1])[0])
+			if lines := completeLines(data); len(lines) >= n {
+				fields := strings.Fields(lines[n-1])
+				if len(fields) == 0 { // a complete line with no pid is a broken log, not a late start
+					t.Fatalf("stub log line %d has no pid: %q", n, lines[n-1])
+				}
+				pid, err := strconv.Atoi(fields[0])
 				if err != nil {
 					t.Fatal(err)
 				}

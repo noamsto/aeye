@@ -10,7 +10,7 @@ import (
 )
 
 const (
-	animFrameMax      = 12  // frames per loop floor, and the count for loops of unknown length
+	animFrameBase     = 12  // frames per loop floor, and the count for loops of unknown length
 	animFrameMin      = 8   // below this the frames are rendered smaller
 	animGapMS         = 100 // per-frame gap: 12 × 100 ms = 1.2 s loop
 	animLoopDefaultMS = 1200

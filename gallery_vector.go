@@ -266,7 +266,7 @@ func renderVectorCtx(ctx context.Context, vector string, crop cropFrac, targetW 
 		if err != nil {
 			return ""
 		}
-		rewritten = animFrameSVG(data, 0, animFrameMax)
+		rewritten = animFrameSVG(data, 0, animFrameBase)
 		if !crop.isFull() {
 			var ok bool
 			if rewritten, ok = cropViewBox(rewritten, crop); !ok {

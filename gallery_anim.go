@@ -205,10 +205,10 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 		os.Remove(o) //nolint:errcheck,gosec // best-effort temp cleanup
 	}
 	set, overCap := buildAnimSet(ctx, vector, data, stem, fi.ModTime().UnixNano(), crop, boxW, boxH, n, loop, mode, wire)
-	if set == nil && overCap && n > animFrameMax {
+	if set == nil && overCap && n > animFrameBase {
 		// The longer loop's compressed blob misses the relay cap; the
-		// animFrameMax loop is the old, smaller output.
-		set, _ = buildAnimSet(ctx, vector, data, stem, fi.ModTime().UnixNano(), crop, boxW, boxH, animFrameMax, loop, mode, wire)
+		// animFrameBase loop is the old, smaller output.
+		set, _ = buildAnimSet(ctx, vector, data, stem, fi.ModTime().UnixNano(), crop, boxW, boxH, animFrameBase, loop, mode, wire)
 	}
 	if set == nil {
 		return nil

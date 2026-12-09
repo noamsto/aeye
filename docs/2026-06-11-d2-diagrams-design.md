@@ -251,7 +251,8 @@ animation on the selected preview.
   and `AEYE_ANIMATE` not `0`. Bridged/relayed viewers qualify too, but their root
   frame and rect blob are zlib-compressed on disk and sent with `o=z`, because the
   bridge fetches every frame file over ssh. If either compressed file would exceed
-  the 8 MiB per-file cap, the preview is static exactly as before.
+  the 8 MiB per-file cap, a loop longer than 12 frames is retried at 12 frames;
+  only if that still misses the cap is the preview static.
 - **Zoom.** The visible crop animates. Only the crop window is rasterized, so a
   crop frame costs the same as a fit frame. During pan/zoom the preview is static;
   the animation re-attaches once the sharp crop lands.
@@ -259,8 +260,9 @@ animation on the selected preview.
   viewer is hidden. An in-flight render is cancelled on the visible-to-hidden
   edge, on a selection change and on a framing change (pan/zoom); an unchanged
   framing is not restarted.
-- **Frame budget.** n = min(12, 96 MiB / fitted-frame RGBA bytes); under 8 frames
-  the diagram renders 8 frames at a reduced resolution that kitty scales up. The gap is 100 ms, so a 12-frame loop is 1.2 s.
+- **Frame budget.** n = min(clamp(ceil(loop / 120 ms), 12, 30), 96 MiB / fitted-frame RGBA bytes),
+  with 12 when the loop length is unknown (hooks and D2 edges); under 8 frames
+  the diagram renders 8 frames at a reduced resolution that kitty scales up. Hook-only loops keep a 100 ms gap, so 12 frames is 1.2 s; a SMIL loop's gap is loop / n.
 
 ### Measured
 

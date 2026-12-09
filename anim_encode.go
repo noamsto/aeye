@@ -42,13 +42,13 @@ type animSet struct {
 }
 
 // animFrameCount returns how many frames of a boxW×boxH frame to render for a
-// loopMS-long loop (0 when unknown): animFrameMax, or more for a long loop up to
+// loopMS-long loop (0 when unknown): animFrameBase, or more for a long loop up to
 // animFrameCeil, lowered to what fits the RGBA budget. 0 when fewer than
 // animFrameMin fit, meaning the frames must be rendered at a lower resolution.
 func animFrameCount(boxW, boxH, loopMS int) int {
-	want := animFrameMax
+	want := animFrameBase
 	if loopMS > 0 {
-		want = min(max((loopMS+animTargetGapMS-1)/animTargetGapMS, animFrameMax), animFrameCeil)
+		want = min(max((loopMS+animTargetGapMS-1)/animTargetGapMS, animFrameBase), animFrameCeil)
 	}
 	n := min(want, animBudgetBytes/(boxW*boxH*4))
 	if n < animFrameMin {

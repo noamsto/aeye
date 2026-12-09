@@ -1218,8 +1218,8 @@ func TestAnimGapFollowsLoop(t *testing.T) {
 	// standard animations stretch theirs.
 	// The diagrams take the box's aspect so the frame fills it.
 	n := animFrameCount(1600, 1400, 12000)
-	if n >= animFrameMax || n == 0 {
-		t.Skipf("budget gives n=%d, test needs 0<n<%d", n, animFrameMax)
+	if n >= animFrameBase || n == 0 {
+		t.Skipf("budget gives n=%d, test needs 0<n<%d", n, animFrameBase)
 	}
 	fill := func(s string) string { return strings.Replace(s, `viewBox="0 0 40 30"`, `viewBox="0 0 80 70"`, 1) }
 	if got := gapFor(t, fill(pulse), 1600, 1400); got != animGapMS {
@@ -1357,7 +1357,7 @@ func TestAnimWireCapFallsBackToFrameMax(t *testing.T) {
 		}
 		return ri.Size(), bi.Size()
 	}
-	root, blob12 := sizes(animFrameMax)
+	root, blob12 := sizes(animFrameBase)
 	_, blob30 := sizes(animFrameCeil)
 	if blob12 >= blob30 {
 		t.Skipf("blob(12)=%d >= blob(30)=%d: no cap separates them", blob12, blob30)
@@ -1370,12 +1370,12 @@ func TestAnimWireCapFallsBackToFrameMax(t *testing.T) {
 	resetAnimCaches(t)
 	set := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true)
 	if set == nil {
-		t.Fatal("renderAnimFrames = nil, want the animFrameMax fallback")
+		t.Fatal("renderAnimFrames = nil, want the animFrameBase fallback")
 	}
-	if !set.Wire || len(set.Plan.Frames)+1 != animFrameMax {
-		t.Errorf("Wire=%v frames=%d, want wire with %d frames", set.Wire, len(set.Plan.Frames)+1, animFrameMax)
+	if !set.Wire || len(set.Plan.Frames)+1 != animFrameBase {
+		t.Errorf("Wire=%v frames=%d, want wire with %d frames", set.Wire, len(set.Plan.Frames)+1, animFrameBase)
 	}
-	if want := int(math.Round(float64(loop) / animFrameMax)); set.Plan.GapMS != want {
+	if want := int(math.Round(float64(loop) / animFrameBase)); set.Plan.GapMS != want {
 		t.Errorf("GapMS = %d, want %d", set.Plan.GapMS, want)
 	}
 	if again := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true); again != set {

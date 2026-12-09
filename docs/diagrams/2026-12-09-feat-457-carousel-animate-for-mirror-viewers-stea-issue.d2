@@ -1,0 +1,10 @@
+direction: down
+
+client: "Control-mode mirror client\n(views window 5; tmux current = window 1)"
+probe: "gallery.go: tmuxPaneVisible / tmuxTickProbe\nparsePaneVisible(out)\nwindow_active == 0 -> visible=false"
+anim: "gallery_anim.go: kickAnim / attachAnim\n!m.visible -> 0 frame renders\nrepublish -> static store flash + phase resets to frame 1"
+thumb: "gallery.go: transmitView / store()\nsame-name republish -> new content-hash path\ncache miss: st.path != paths[sl] -> deleteImage() -> blank slot"
+
+client -> probe: "window_active=0\nclient_control_mode=1"
+probe -> anim: "visible=false"
+probe -> thumb: "republish tick"

@@ -123,7 +123,7 @@ type slotState struct {
 	bit  int    // which of the slot's two ids is live
 	key  string // content the live id holds; empty when unknown, which forces a store
 	path string // image path the live id shows; empty when it holds nothing usable
-	name string // cropKey of the entry the preview slot shows (slot 0 only)
+	name string // cropKey of the entry the slot shows
 	w, h int    // preview cell size the live id was stored at (slot 0 only)
 }
 
@@ -579,9 +579,11 @@ func (m *galleryModel) transmitView() {
 
 	keys := make([]string, nslots)
 	paths := make([]string, nslots)
-	keys[0], paths[0] = m.previewKey(), m.images[m.cursor].Path
+	names := make([]string, nslots)
+	keys[0], paths[0], names[0] = m.previewKey(), m.images[m.cursor].Path, cropKey(m.images[m.cursor])
 	for s := range shown {
-		keys[1+s], paths[1+s] = m.stripKey(start+s), m.images[start+s].Path
+		e := m.images[start+s]
+		keys[1+s], paths[1+s], names[1+s] = m.stripKey(start+s), e.Path, cropKey(e)
 	}
 	changed := make([]bool, nslots)
 	keep := map[int]bool{}
@@ -613,11 +615,13 @@ func (m *galleryModel) transmitView() {
 			st.bit = oldBit
 			complete = false
 			// The old image is only worth keeping while it still shows this
-			// path (a re-rendered file); otherwise a stale picture of another
-			// image would sit where the new one belongs.
-			if st.path != paths[sl] && st.path != "" {
+			// entry (a re-rendered file or same-name diagram swap); otherwise a
+			// stale picture of another image would sit where the new one belongs.
+			sameEntry := st.path == paths[sl] || (st.name != "" && st.name == names[sl])
+			if !sameEntry && st.path != "" {
 				fmt.Fprint(m.tty, deleteImage(m.slotIDFor(sl, oldBit))) //nolint:errcheck // best-effort tty escape-sequence write
 				st.path = ""
+				st.name = ""
 			}
 			st.key = ""
 			return
@@ -642,9 +646,8 @@ func (m *galleryModel) transmitView() {
 			// cells need a repaint to resolve the image.
 			m.repaintNeeded = true
 		}
-		st.key, st.path = keys[sl], paths[sl]
+		st.key, st.path, st.name = keys[sl], paths[sl], names[sl]
 		if sl == 0 {
-			st.name = cropKey(m.images[m.cursor])
 			st.w, st.h = m.l.previewW, m.l.previewH
 		}
 	}
@@ -741,11 +744,12 @@ func (m *galleryModel) dropStore() {
 	m.lastTransmitSig = nil
 	m.keysValid = false
 	for i := range m.slots {
-		m.slots[i].key, m.slots[i].path = "", ""
+		m.slots[i].key, m.slots[i].path, m.slots[i].name = "", "", ""
 	}
 	m.mini.stored = minimapStamp{}
 	m.legend.stored = legendKey{}
 	m.anim.attached = animKey{}
+	m.anim.clearPhase()
 	m.clearHold()
 }
 
@@ -799,7 +803,7 @@ func (m *galleryModel) releaseFailedHold() tea.Cmd {
 // dropHold forgets the held preview and stores the current entry over it.
 func (m *galleryModel) dropHold() tea.Cmd {
 	m.stopAnim()
-	m.slots[0].key, m.slots[0].path = "", ""
+	m.slots[0].key, m.slots[0].path, m.slots[0].name = "", "", ""
 	m.clearHold()
 	m.lastTransmitSig = nil
 	return m.refreshView()
@@ -1916,6 +1920,22 @@ func parseRelayTermName(out string) (string, bool) {
 	return term, true
 }
 
+// hasControlClient reports whether any non-empty line in `tmux list-clients -F
+// '#{client_control_mode} #{client_termname}'` output has control mode "1".
+func hasControlClient(out string) bool {
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		mode, _, _ := strings.Cut(line, " ")
+		if mode == "1" {
+			return true
+		}
+	}
+	return false
+}
+
 // tmuxPaneSize returns the viewer's own tmux pane size in cells, or 0,0 when it
 // can't be determined (not in tmux, or tmux can't resolve it yet). Used to
 // recover when bubbletea's first WindowSizeMsg is a bogus 0×0.
@@ -1950,14 +1970,8 @@ func tmuxPaneVisible() bool {
 	if self == "" {
 		return true
 	}
-	// -t is load-bearing: an untargeted display-message evaluates window_active
-	// against the session's current window, where it is always 1 — which hides
-	// the very transition this exists to catch.
-	out, err := exec.Command("tmux", "display-message", "-p", "-t", self, paneVisibleFormat).Output() //nolint:gosec // fixed tmux binary; args built by the tool, not shell-interpreted
-	if err != nil {
-		return true
-	}
-	return parsePaneVisible(string(out))
+	visible, _ := queryTickProbe(self)
+	return visible
 }
 
 const paneVisibleFormat = "#{window_active} #{session_attached} #{window_zoomed_flag} #{pane_active}"
@@ -1973,26 +1987,42 @@ func tmuxTickProbe() (visible, relayed bool) {
 		_, relayed = relayTermName()
 		return paneVisible(), relayed
 	}
+	return queryTickProbe(pane)
+}
+
+func queryTickProbe(pane string) (visible, relayed bool) {
+	// -t is load-bearing: an untargeted display-message evaluates window_active
+	// against the session's current window, where it is always 1 — which hides
+	// the very transition this exists to catch.
 	args := append([]string{"display-message", "-p", "-t", pane, paneVisibleFormat, ";"}, relayListClientsArgs(pane)...)
 	out, err := exec.Command("tmux", args...).Output() //nolint:gosec // fixed tmux binary; args built by the tool, not shell-interpreted
 	if err != nil {
 		return true, false
 	}
-	first, rest, _ := strings.Cut(string(out), "\n")
-	_, relayed = parseRelayTermName(rest)
-	return parsePaneVisible(first), relayed
+	return parseTickProbe(string(out))
 }
 
-// parsePaneVisible mirrors tmux's own gate: tty_write skips clients whose
-// current window isn't the pane's, and window_pane_visible hides every
-// non-active pane of a zoomed window. Pane focus plays no part.
-func parsePaneVisible(out string) bool {
+// parseTickProbe splits combined `display-message ... ; list-clients ...`
+// output into visibility and relay-only state.
+func parseTickProbe(out string) (visible, relayed bool) {
+	first, rest, _ := strings.Cut(out, "\n")
+	_, relayed = parseRelayTermName(rest)
+	return parsePaneVisible(first, hasControlClient(rest)), relayed
+}
+
+// parsePaneVisible mirrors tmux's own gate: tty_write skips interactive clients
+// whose current window isn't the pane's, and window_pane_visible hides every
+// non-active pane of a zoomed window. A control-mode client (such as a mirror
+// relay) consumes pane output even when window_active is 0, so it keeps
+// non-current windows visible while detached sessions and zoomed-other panes
+// still hide them. Pane focus plays no part.
+func parsePaneVisible(out string, controlClient bool) bool {
 	var windowActive, attached, zoomed, paneActive int
 	if _, err := fmt.Sscanf(strings.TrimSpace(out), "%d %d %d %d",
 		&windowActive, &attached, &zoomed, &paneActive); err != nil {
 		return true
 	}
-	if windowActive == 0 || attached == 0 {
+	if attached == 0 || (windowActive == 0 && !controlClient) {
 		return false
 	}
 	return zoomed == 0 || paneActive == 1

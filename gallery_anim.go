@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha1" //nolint:gosec // sha1 only names cache files; not a security use
 	"fmt"
@@ -13,9 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 )
+
+var animNow = time.Now
 
 type animMode int
 
@@ -101,11 +105,22 @@ type animReadyMsg struct {
 // attached is the framing kitty is looping (zero when the preview holds a
 // static image) and failed the framing whose last render failed.
 type animState struct {
-	gen      uint64
-	cancel   context.CancelFunc
-	inflight animKey
-	attached animKey
-	failed   animKey
+	gen         uint64
+	cancel      context.CancelFunc
+	inflight    animKey
+	attached    animKey
+	failed      animKey
+	startedAt   time.Time
+	phaseName   string
+	phasePeriod time.Duration
+	phaseLoops  int
+}
+
+func (s *animState) clearPhase() {
+	s.startedAt = time.Time{}
+	s.phaseName = ""
+	s.phasePeriod = 0
+	s.phaseLoops = 0
 }
 
 type animSetKey struct {
@@ -435,13 +450,38 @@ func (m *galleryModel) attachAnim(msg animReadyMsg) {
 		return
 	}
 	m.cancelAnim()
-	if !m.visible || m.backend != backendKitty || m.tty == nil ||
+	if msg.set == nil || !m.visible || m.backend != backendKitty || m.tty == nil ||
 		msg.key != m.previewAnimKey(m.curVector(), m.crop) {
 		return
 	}
+	now := animNow()
+	var curName string
+	if m.cursor >= 0 && m.cursor < len(m.images) {
+		curName = cropKey(m.images[m.cursor])
+	}
+	newFrames := 1 + len(msg.set.Plan.Frames)
+	newGap := cmp.Or(msg.set.Plan.GapMS, animGapMS)
+	newPeriod := time.Duration(newFrames) * time.Duration(newGap) * time.Millisecond
+	startFrame := 1
+	if m.anim.attached != (animKey{}) &&
+		m.anim.phaseLoops <= 0 && msg.set.Plan.Loops <= 0 &&
+		curName != "" && m.anim.phaseName == curName &&
+		m.anim.phasePeriod > 0 && !m.anim.startedAt.IsZero() &&
+		newFrames > 1 {
+		elapsed := max(now.Sub(m.anim.startedAt), 0)
+		phase := float64(elapsed%m.anim.phasePeriod) / float64(m.anim.phasePeriod)
+		startIdx := int(math.Floor(phase*float64(newFrames))) % newFrames
+		startFrame = startIdx + 1
+		m.anim.startedAt = now.Add(-time.Duration(phase * float64(newPeriod)))
+	} else {
+		m.anim.startedAt = now
+	}
+	m.anim.phaseName = curName
+	m.anim.phasePeriod = newPeriod
+	m.anim.phaseLoops = msg.set.Plan.Loops
 	// One write per escape: a large write can go out in pieces, and bubbletea's
 	// frame output landing between two pieces would split an escape.
-	for _, apc := range animationStore(m.previewID(), msg.set, m.l.previewW, m.l.previewH) {
+	for _, apc := range animationStoreAt(m.previewID(), msg.set, m.l.previewW, m.l.previewH, startFrame) {
 		fmt.Fprint(m.tty, apc) //nolint:errcheck // best-effort tty escape-sequence write
 	}
 	m.anim.attached = msg.key
@@ -455,4 +495,5 @@ func (m *galleryModel) stopAnim() {
 		fmt.Fprint(m.tty, animStop(m.anim.attached.id)) //nolint:errcheck // best-effort tty escape-sequence write
 	}
 	m.anim.attached = animKey{}
+	m.anim.clearPhase()
 }

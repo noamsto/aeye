@@ -237,3 +237,37 @@ func TestAnimEscapes(t *testing.T) {
 		}
 	})
 }
+
+func TestAnimStartLoopAt(t *testing.T) {
+	t.Setenv("TMUX", "")
+	t.Run("startFrame <= 1 omits c", func(t *testing.T) {
+		for _, sf := range []int{0, 1} {
+			got := animStartLoopAt(7, 100, 0, sf)
+			want := "\x1b_Ga=a,i=7,q=2,r=1,z=100\x1b\\\x1b_Ga=a,i=7,q=2,s=3,v=1\x1b\\"
+			if got != want {
+				t.Errorf("animStartLoopAt(startFrame=%d) =\n%q\nwant\n%q", sf, got, want)
+			}
+		}
+	})
+
+	t.Run("startFrame == 4 emits c=4 before s=3", func(t *testing.T) {
+		got := animStartLoopAt(7, 100, 2, 4)
+		want := "\x1b_Ga=a,i=7,q=2,r=1,z=100\x1b\\\x1b_Ga=a,i=7,q=2,c=4\x1b\\\x1b_Ga=a,i=7,q=2,s=3,v=3\x1b\\"
+		if got != want {
+			t.Errorf("animStartLoopAt(startFrame=4) =\n%q\nwant\n%q", got, want)
+		}
+	})
+
+	t.Run("animationStoreAt passes startFrame through", func(t *testing.T) {
+		r1 := animRect{X: 0, Y: 0, W: 16, H: 16, Off: 0, Size: 1024}
+		s := &animSet{
+			Root: "/tmp/r",
+			Blob: "/tmp/b",
+			Plan: animPlan{W: 64, H: 48, Frames: []animFrame{{Full: true, Rects: []animRect{r1}}}},
+		}
+		got := animationStoreAt(7, s, 10, 5, 4)
+		if want := animStartLoopAt(7, animGapMS, 0, 4); got[len(got)-1] != want {
+			t.Errorf("animationStoreAt loop start =\n%q\nwant\n%q", got[len(got)-1], want)
+		}
+	})
+}

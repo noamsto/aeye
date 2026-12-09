@@ -1,0 +1,16 @@
+direction: down
+
+client: "Control-mode mirror client\n(views window 5; tmux current = window 1)"
+probe: "gallery.go: tmuxPaneVisible / tmuxTickProbe\nparseTickProbe -> hasControlClient + parsePaneVisible\ncontrolClient=true -> visible=true (ordinary client stays false)" {
+  style.stroke-width: 3
+}
+anim: "gallery_anim.go + gallery_render.go\nattachAnim + animStartLoopAt\nvisible=true -> holdsPreview holds + carries phase via a=a,c=<frame>" {
+  style.stroke-width: 3
+}
+thumb: "gallery.go: transmitView / store()\ntrack slotState.name = cropKey(entry) on all slots\ncache miss on same name -> keep old thumb, double-buffer on fill" {
+  style.stroke-width: 3
+}
+
+client -> probe: "window_active=0\nclient_control_mode=1"
+probe -> anim: "visible=true"
+probe -> thumb: "republish tick"

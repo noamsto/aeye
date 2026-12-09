@@ -603,12 +603,22 @@ func animEditFrameKeys(id, frame int, r animRect, blob, extra string) string {
 // (s=3 starts it). Kitty's v is the loop count plus one: v=1 loops forever and
 // v=N+1 plays N times, then holds the last frame. loops <= 0 means forever.
 func animStartLoop(id, gapMS, loops int) string {
+	return animStartLoopAt(id, gapMS, loops, 1)
+}
+
+// animStartLoopAt is animStartLoop starting from 1-based startFrame; when
+// startFrame > 1 it emits a=a,c=<startFrame> before s=3 so a swapped loop
+// continues at the same phase instead of snapping back to frame 1.
+func animStartLoopAt(id, gapMS, loops, startFrame int) string {
 	v := 1
 	if loops > 0 {
 		v = loops + 1
 	}
-	return tmuxPassthrough(fmt.Sprintf("\x1b_Ga=a,i=%d,q=2,r=1,z=%d\x1b\\", id, gapMS)) +
-		tmuxPassthrough(fmt.Sprintf("\x1b_Ga=a,i=%d,q=2,s=3,v=%d\x1b\\", id, v))
+	out := tmuxPassthrough(fmt.Sprintf("\x1b_Ga=a,i=%d,q=2,r=1,z=%d\x1b\\", id, gapMS))
+	if startFrame > 1 {
+		out += tmuxPassthrough(fmt.Sprintf("\x1b_Ga=a,i=%d,q=2,c=%d\x1b\\", id, startFrame))
+	}
+	return out + tmuxPassthrough(fmt.Sprintf("\x1b_Ga=a,i=%d,q=2,s=3,v=%d\x1b\\", id, v))
 }
 
 // animStop halts the loop of image id.
@@ -620,6 +630,11 @@ func animStop(id int) string {
 // loop frame in order, and start the loop. Kitty numbers loop frames from 2,
 // since the root is frame 1.
 func animationStore(id int, s *animSet, cols, rows int) []string {
+	return animationStoreAt(id, s, cols, rows, 1)
+}
+
+// animationStoreAt is animationStore starting playback from 1-based startFrame.
+func animationStoreAt(id int, s *animSet, cols, rows, startFrame int) []string {
 	extra := ""
 	if s.Wire {
 		extra = ",o=z"
@@ -635,5 +650,5 @@ func animationStore(id int, s *animSet, cols, rows int) []string {
 			}
 		}
 	}
-	return append(apcs, animStartLoop(id, gap, s.Plan.Loops))
+	return append(apcs, animStartLoopAt(id, gap, s.Plan.Loops, startFrame))
 }

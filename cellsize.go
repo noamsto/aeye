@@ -77,7 +77,7 @@ func parseClientCellPx(out string) (w, h int, ok bool) {
 // tmuxRelayCellPx is the cell size the relay's mirroring client reports to this
 // pane's tmux session.
 func tmuxRelayCellPx() (int, int, bool) {
-	pane := os.Getenv("TMUX_PANE")
+	pane := selfPaneID()
 	if os.Getenv("TMUX") == "" || pane == "" {
 		return 0, 0, false
 	}

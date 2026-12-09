@@ -1,0 +1,45 @@
+direction: down
+
+title: "Planned: tty-based self-pane resolution (fail closed)" {
+  near: top-center
+  shape: text
+  style.font-size: 16
+}
+
+viewer: "aeye viewer in Window B (%1099)" {
+  stdin: "os.Stdin -> selfTTY()\n/proc/self/fd/0 (fallback: tty)" {
+    style.stroke: "#2E7D32"
+    style.stroke-width: 2
+  }
+  resolve: "gallery_split.go\nresolveSelfPane() / selfPaneID()" {
+    style.stroke: "#2E7D32"
+    style.stroke-width: 2
+  }
+  guards: "toggleSplitAxis() guards:\n!ok | floating | self == host -> no-op" {
+    style.stroke: "#2E7D32"
+    style.stroke-width: 2
+  }
+  others: "Other tmux callers (gallery.go, cellsize.go)\ntmuxPaneAxis, tmuxPaneSize, termName,\ntmuxPaneVisible, tmuxTickProbe, relay*" {
+    style.stroke: "#2E7D32"
+    style.stroke-width: 2
+  }
+  stdin -> resolve: "owns /dev/pts/N"
+  resolve -> guards: "self=%1099 (fresh)"
+  resolve -> others: "self=%1099 (cached)"
+}
+
+tmux: "tmux server" {
+  list: "tmux list-panes -a\n-F '#{pane_tty} #{pane_id} #{pane_floating_flag}'" {
+    style.stroke: "#1565C0"
+    style.stroke-width: 2
+  }
+  move: "tmux move-pane -s %1099 -t %1091\nMoves carousel pane only; Window A untouched" {
+    style.stroke: "#2E7D32"
+    style.stroke-width: 2
+  }
+  opt: "tmux set-option -p -t %1099\n@claude_img_axis <next>"
+  move -> opt
+}
+
+viewer.resolve -> tmux.list: "match exact pane_tty"
+viewer.guards -> tmux.move: "only when self != host"

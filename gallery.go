@@ -1837,7 +1837,11 @@ func programOptions(backend gridBackend) []tea.ProgramOption {
 
 // termName returns the outer client terminal name (for backend selection).
 func termName() string {
-	out, err := exec.Command("tmux", "display-message", "-p", "#{client_termname}").Output()
+	self := selfPaneID()
+	if self == "" {
+		return os.Getenv("TERM")
+	}
+	out, err := exec.Command("tmux", "display-message", "-p", "-t", self, "#{client_termname}").Output() //nolint:gosec // fixed tmux binary; args built by the tool, not shell-interpreted
 	if err != nil {
 		return os.Getenv("TERM")
 	}
@@ -1846,7 +1850,7 @@ func termName() string {
 
 // relayTermName reports whether every client attached to THIS pane's session
 // is control-mode (a relay-only session) and, if so, the first non-empty
-// client_termname those relays advertise. Outside tmux, without TMUX_PANE, on
+// client_termname those relays advertise. Outside tmux, without a tty-resolved pane, on
 // error, with no clients, or with any interactive client, returns ("", false)
 // so callers keep the normal path. A package var so tests can fake the relay
 // edge without a tmux server.
@@ -1858,7 +1862,7 @@ func tmuxRelayTermName() (string, bool) {
 	}
 	// Must scope to this pane's session: bare list-clients is server-wide, so a
 	// real client on any other session would defeat the relay gate.
-	pane := os.Getenv("TMUX_PANE")
+	pane := selfPaneID()
 	if pane == "" {
 		return "", false
 	}
@@ -1916,7 +1920,11 @@ func parseRelayTermName(out string) (string, bool) {
 // can't be determined (not in tmux, or tmux can't resolve it yet). Used to
 // recover when bubbletea's first WindowSizeMsg is a bogus 0×0.
 func tmuxPaneSize() (int, int) {
-	out, err := exec.Command("tmux", "display-message", "-p", "#{pane_width} #{pane_height}").Output()
+	self := selfPaneID()
+	if self == "" {
+		return 0, 0
+	}
+	out, err := exec.Command("tmux", "display-message", "-p", "-t", self, "#{pane_width} #{pane_height}").Output() //nolint:gosec // fixed tmux binary; args built by the tool, not shell-interpreted
 	if err != nil {
 		return 0, 0
 	}
@@ -1938,10 +1946,14 @@ func tmuxPaneVisible() bool {
 	if os.Getenv("TMUX") == "" {
 		return true
 	}
+	self := selfPaneID()
+	if self == "" {
+		return true
+	}
 	// -t is load-bearing: an untargeted display-message evaluates window_active
 	// against the session's current window, where it is always 1 — which hides
 	// the very transition this exists to catch.
-	out, err := exec.Command("tmux", "display-message", "-p", "-t", os.Getenv("TMUX_PANE"), paneVisibleFormat).Output() //nolint:gosec // fixed tmux binary; args built by the tool, not shell-interpreted
+	out, err := exec.Command("tmux", "display-message", "-p", "-t", self, paneVisibleFormat).Output() //nolint:gosec // fixed tmux binary; args built by the tool, not shell-interpreted
 	if err != nil {
 		return true
 	}
@@ -1956,7 +1968,7 @@ const paneVisibleFormat = "#{window_active} #{session_attached} #{window_zoomed_
 var tickProbe = tmuxTickProbe
 
 func tmuxTickProbe() (visible, relayed bool) {
-	pane := os.Getenv("TMUX_PANE")
+	pane := selfPaneID()
 	if os.Getenv("TMUX") == "" || pane == "" {
 		_, relayed = relayTermName()
 		return paneVisible(), relayed

@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.17.0](https://github.com/noamsto/aeye/compare/v1.16.1...v1.17.0) (2026-12-09)
+
+
+### Features
+
+* **carousel:** scale animation frames per loop with loop length ([#459](https://github.com/noamsto/aeye/issues/459)) ([e925048](https://github.com/noamsto/aeye/commit/e92504823041b59c7016783f5ec225c190da5d0f))
+
+
+### Bug Fixes
+
+* resolve own tmux pane by tty so split toggle never moves the wrong pane ([#452](https://github.com/noamsto/aeye/issues/452)) ([b3d82b7](https://github.com/noamsto/aeye/commit/b3d82b78c72fbfe09a6ac6ddb7e69a53b9fb1ba9))
+
 ## [1.16.1](https://github.com/noamsto/aeye/compare/v1.16.0...v1.16.1) (2026-12-06)
 
 

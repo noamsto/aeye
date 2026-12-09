@@ -1850,7 +1850,7 @@ func termName() string {
 
 // relayTermName reports whether every client attached to THIS pane's session
 // is control-mode (a relay-only session) and, if so, the first non-empty
-// client_termname those relays advertise. Outside tmux, without TMUX_PANE, on
+// client_termname those relays advertise. Outside tmux, without a tty-resolved pane, on
 // error, with no clients, or with any interactive client, returns ("", false)
 // so callers keep the normal path. A package var so tests can fake the relay
 // edge without a tmux server.

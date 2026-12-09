@@ -1,0 +1,34 @@
+direction: down
+
+title: "Current: ambient tmux targeting moves wrong pane" {
+  near: top-center
+  shape: text
+  style.font-size: 16
+}
+
+launcher: "Launcher / hook\n(started in Window A, %420)" {
+  shape: rectangle
+}
+
+viewer: "aeye viewer in Window B (%1099)" {
+  env: "Inherited env:\nTMUX_PANE=%420 (stale)\nAEYE_HOST_PANE=%1091"
+  toggle: "gallery_split.go\ntoggleSplitAxis()"
+  cmd: "tmux display-message -p\n(no -t flag)"
+  env -> toggle: "user presses 's'"
+  toggle -> cmd
+}
+
+tmux: "tmux server" {
+  resolve: "Resolves ambient target\nfrom TMUX_PANE -> %420" {
+    style.stroke: "#C62828"
+    style.stroke-width: 2
+  }
+  move: "tmux move-pane -s %420 -t %1091\nYanks Window A pane into Window B" {
+    style.stroke: "#C62828"
+    style.stroke-width: 2
+  }
+  resolve -> move
+}
+
+launcher -> viewer.env: "spawns viewer in Window B"
+viewer.cmd -> tmux.resolve: "returns self=%420 (wrong pane)"

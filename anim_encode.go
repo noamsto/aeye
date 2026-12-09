@@ -41,11 +41,16 @@ type animSet struct {
 	Wire       bool
 }
 
-// animFrameCount returns how many frames of a boxW×boxH frame fit the RGBA budget, or
-// 0 when fewer than animFrameMin would, meaning the frames must be rendered at
-// a lower resolution.
-func animFrameCount(boxW, boxH int) int {
-	n := min(animFrameMax, animBudgetBytes/(boxW*boxH*4))
+// animFrameCount returns how many frames of a boxW×boxH frame to render for a
+// loopMS-long loop (0 when unknown): animFrameMax, or more for a long loop up to
+// animFrameCeil, lowered to what fits the RGBA budget. 0 when fewer than
+// animFrameMin fit, meaning the frames must be rendered at a lower resolution.
+func animFrameCount(boxW, boxH, loopMS int) int {
+	want := animFrameMax
+	if loopMS > 0 {
+		want = min(max((loopMS+animTargetGapMS-1)/animTargetGapMS, animFrameMax), animFrameCeil)
+	}
+	n := min(want, animBudgetBytes/(boxW*boxH*4))
 	if n < animFrameMin {
 		return 0
 	}

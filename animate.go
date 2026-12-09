@@ -10,10 +10,12 @@ import (
 )
 
 const (
-	animFrameMax      = 12  // frames per loop (n is lowered by the RGBA budget, never raised)
+	animFrameMax      = 12  // frames per loop floor, and the count for loops of unknown length
 	animFrameMin      = 8   // below this the frames are rendered smaller
 	animGapMS         = 100 // per-frame gap: 12 × 100 ms = 1.2 s loop
-	animLoopDefaultMS = animFrameMax * animGapMS
+	animLoopDefaultMS = 1200
+	animTargetGapMS   = 120  // preferred per-frame gap when scaling n to a SMIL loop
+	animFrameCeil     = 30   // most frames per loop
 	animFlowGap       = 12.0 // aeye-flow dot spacing, SVG user units
 	animPulseDepth    = 0.4  // aeye-pulse opacity 1 → 0.6
 	animGlowDepth     = 0.3  // aeye-glow brightness 1 → 1.3

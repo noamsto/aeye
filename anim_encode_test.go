@@ -188,13 +188,22 @@ func assertFullFrame(t *testing.T, fr animFrame, w, h int) {
 }
 
 func TestAnimFrameCount(t *testing.T) {
-	for _, tc := range []struct{ w, h, want int }{
-		{1000, 1000, 12},
-		{1700, 1600, 9},
-		{2000, 2000, 0},
+	for _, tc := range []struct {
+		name         string
+		w, h, loopMS int
+		want         int
+	}{
+		{"hooks-only", 1000, 1000, 0, 12},
+		{"3.6s", 800, 800, 3600, 30},
+		{"1.2s floors at max", 1000, 1000, 1200, 12},
+		{"60s ceils", 800, 800, 60000, 30},
+		{"2s", 800, 800, 2000, 17},
+		{"budget caps long loop", 1600, 1400, 12000, 11},
+		{"hooks-only budget", 1700, 1600, 0, 9},
+		{"over budget", 2000, 2000, 3600, 0},
 	} {
-		if got := animFrameCount(tc.w, tc.h); got != tc.want {
-			t.Errorf("animFrameCount(%d,%d) = %d, want %d", tc.w, tc.h, got, tc.want)
+		if got := animFrameCount(tc.w, tc.h, tc.loopMS); got != tc.want {
+			t.Errorf("%s: animFrameCount(%d,%d,%d) = %d, want %d", tc.name, tc.w, tc.h, tc.loopMS, got, tc.want)
 		}
 	}
 }

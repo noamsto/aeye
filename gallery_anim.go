@@ -173,7 +173,8 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 		return nil
 	}
 	fitW, fitH := animFitSize(data, crop, boxW, boxH)
-	n := animFrameCount(fitW, fitH)
+	loop := smilLoopMS(data)
+	n := animFrameCount(fitW, fitH, loop)
 	if n == 0 {
 		// Over the budget even fitted (a zoomed crop fills its box): render
 		// animFrameMin frames at a lower resolution that kitty scales to the
@@ -203,6 +204,25 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 	for _, o := range olds {
 		os.Remove(o) //nolint:errcheck,gosec // best-effort temp cleanup
 	}
+	set, overCap := buildAnimSet(ctx, vector, data, stem, fi.ModTime().UnixNano(), crop, boxW, boxH, n, loop, mode, wire)
+	if set == nil && overCap && n > animFrameBase {
+		// The longer loop's compressed blob misses the relay cap; the
+		// animFrameBase loop is the old, smaller output.
+		set, _ = buildAnimSet(ctx, vector, data, stem, fi.ModTime().UnixNano(), crop, boxW, boxH, animFrameBase, loop, mode, wire)
+	}
+	if set == nil {
+		return nil
+	}
+	animSetCache.Lock()
+	animSetCache.m[vector] = animSetEntry{key, set}
+	animSetCache.Unlock()
+	return set
+}
+
+// buildAnimSet rasterizes, encodes and writes n frames. overCap reports a nil
+// set whose compressed blob alone is over animWireMaxBytes, which a smaller n
+// may cure.
+func buildAnimSet(ctx context.Context, vector string, data []byte, stem string, mtime int64, crop cropFrac, boxW, boxH, n, loop int, mode animMode, wire bool) (set *animSet, overCap bool) {
 	frames := rasterizeAnimFrames(ctx, data, crop, boxW, boxH, n)
 	if frames == nil {
 		if ctx.Err() != nil {
@@ -210,45 +230,42 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 		} else {
 			tracef("anim render %s: rasterizing a frame failed", vector)
 		}
-		return nil
+		return nil, false
 	}
 	// fitToBox rounds a sliver-shaped crop down to zero rows; nothing to encode.
 	if frames[0].Bounds().Empty() {
 		tracef("anim render %s: crop fits the box at zero size", vector)
-		return nil
+		return nil, false
 	}
 	blob, plan := encodeAnim(frames, mode == animFull, wire)
 	plan.GapMS = animGapMS
 	plan.Loops = animLoops(data)
-	if loop := smilLoopMS(data); loop > 0 {
+	if loop > 0 {
 		plan.GapMS = min(max(int(math.Round(float64(loop)/float64(n))), 20), 1500)
 	}
 	base := filepath.Join(os.TempDir(), fmt.Sprintf("%s-%d-%.4f_%.4f_%.4f_%.4f-%dx%d-%d-%d",
-		stem, key.mtime, crop.x0, crop.y0, crop.x1, crop.y1, boxW, boxH, n, mode))
+		stem, mtime, crop.x0, crop.y0, crop.x1, crop.y1, boxW, boxH, n, mode))
 	rootPix, rootExt, blobExt := frames[0].Pix, "-root.rgba", "-blob.rgba"
 	if wire {
 		rootPix, blob, plan = zlibWire(rootPix, blob, plan)
 		rootExt, blobExt = "-root.rgba.z", "-blob.rgba.z"
-		if int64(len(rootPix)) > animWireMaxBytes || int64(len(blob)) > animWireMaxBytes {
+		rootOver, blobOver := int64(len(rootPix)) > animWireMaxBytes, int64(len(blob)) > animWireMaxBytes
+		if rootOver || blobOver {
 			tracef("anim render %s: compressed frames (%d + %d bytes) are over the %d byte relay fetch cap", vector, len(rootPix), len(blob), animWireMaxBytes)
-			return nil
+			return nil, blobOver && !rootOver
 		}
 	}
 	root := writePix(base+rootExt, rootPix)
 	if root == "" {
 		tracef("anim render %s: writing the root frame failed", vector)
-		return nil
+		return nil, false
 	}
 	blobPath := writePix(base+blobExt, blob)
 	if blobPath == "" {
 		tracef("anim render %s: writing the frame blob failed", vector)
-		return nil
+		return nil, false
 	}
-	set := &animSet{Root: root, Blob: blobPath, Plan: plan, Wire: wire}
-	animSetCache.Lock()
-	animSetCache.m[vector] = animSetEntry{key, set}
-	animSetCache.Unlock()
-	return set
+	return &animSet{Root: root, Blob: blobPath, Plan: plan, Wire: wire}, false
 }
 
 // animFitSize is the size of a frame once resvg fits the crop window within the

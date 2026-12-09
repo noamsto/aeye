@@ -11,6 +11,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -141,7 +142,7 @@ func TestRenderAnimFrames(t *testing.T) {
 	svg, log := animStub(t)
 	ctx := context.Background()
 	const boxW, boxH = 40, 30
-	n := animFrameCount(boxW, boxH)
+	n := animFrameCount(boxW, boxH, 0)
 
 	set := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, false)
 	if set == nil {
@@ -1164,7 +1165,7 @@ func TestAnimSMILFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	const boxW, boxH = 40, 30
-	n := animFrameCount(boxW, boxH)
+	n := animFrameCount(boxW, boxH, smilLoopMS(data))
 	frameDiffStub(t, data, n)
 	svg := filepath.Join(t.TempDir(), "smil.svg")
 	if err := os.WriteFile(svg, data, 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
@@ -1191,7 +1192,7 @@ func TestAnimSMILFixture(t *testing.T) {
 func TestAnimGapFollowsLoop(t *testing.T) {
 	gapFor := func(t *testing.T, svgData string, boxW, boxH int) int {
 		t.Helper()
-		n := animFrameCount(boxW, boxH)
+		n := animFrameCount(boxW, boxH, smilLoopMS([]byte(svgData)))
 		frameDiffStub(t, []byte(svgData), n)
 		svg := filepath.Join(t.TempDir(), "g.svg")
 		if err := os.WriteFile(svg, []byte(svgData), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
@@ -1207,8 +1208,8 @@ func TestAnimGapFollowsLoop(t *testing.T) {
 		`<animate attributeName="width" from="10" to="30" dur="2s" repeatCount="indefinite"/></rect></svg>`
 	pulse := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect class="aeye-pulse" width="10" height="10"/></svg>`
 
-	if got := gapFor(t, smil, 40, 30); got < 2000/12-1 || got > 2000/12+1 {
-		t.Errorf("SMIL 2s gap = %d, want about %d", got, 2000/12)
+	if got := gapFor(t, smil, 40, 30); got < 2000/17-1 || got > 2000/17+1 {
+		t.Errorf("SMIL 2s gap = %d, want about %d", got, 2000/17)
 	}
 	if got := gapFor(t, pulse, 40, 30); got != animGapMS {
 		t.Errorf("hooks-only gap = %d, want %d", got, animGapMS)
@@ -1216,9 +1217,9 @@ func TestAnimGapFollowsLoop(t *testing.T) {
 	// 1600x1400 fits 11 frames of the budget: hooks keep their gap, only
 	// standard animations stretch theirs.
 	// The diagrams take the box's aspect so the frame fills it.
-	n := animFrameCount(1600, 1400)
-	if n >= animFrameMax || n == 0 {
-		t.Skipf("budget gives n=%d, test needs 0<n<%d", n, animFrameMax)
+	n := animFrameCount(1600, 1400, 12000)
+	if n >= animFrameBase || n == 0 {
+		t.Skipf("budget gives n=%d, test needs 0<n<%d", n, animFrameBase)
 	}
 	fill := func(s string) string { return strings.Replace(s, `viewBox="0 0 40 30"`, `viewBox="0 0 80 70"`, 1) }
 	if got := gapFor(t, fill(pulse), 1600, 1400); got != animGapMS {
@@ -1266,7 +1267,7 @@ func TestAnimWideDiagramInTallBox(t *testing.T) {
 		t.Fatal(err)
 	}
 	const boxW, boxH = 1600, 2000
-	if animFrameCount(boxW, boxH) != 0 {
+	if animFrameCount(boxW, boxH, 0) != 0 {
 		t.Fatalf("fixture box %dx%d no longer exceeds the frame budget", boxW, boxH)
 	}
 	set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial, false)
@@ -1275,7 +1276,7 @@ func TestAnimWideDiagramInTallBox(t *testing.T) {
 	}
 	// The roster fits 1600x530 of the box: full width, and the budget allows
 	// every frame rather than the reduced fallback.
-	if want := animFrameCount(boxW, 530); set.Plan.W != boxW || len(set.Plan.Frames)+1 != want {
+	if want := animFrameCount(boxW, 530, smilLoopMS([]byte(roster))); set.Plan.W != boxW || len(set.Plan.Frames)+1 != want {
 		t.Errorf("plan %dx%d with %d frames, want width %d and %d frames", set.Plan.W, set.Plan.H, len(set.Plan.Frames)+1, boxW, want)
 	}
 }
@@ -1320,5 +1321,71 @@ func TestAnimOverBudgetCropRendersReduced(t *testing.T) {
 	}
 	if got := set.Plan.W * set.Plan.H * 4 * (len(set.Plan.Frames) + 1); got > animBudgetBytes {
 		t.Errorf("frames take %d bytes, over the %d budget", got, animBudgetBytes)
+	}
+}
+
+func TestAnimWireCapFallsBackToFrameMax(t *testing.T) {
+	const svgData = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect width="10" height="10">` +
+		`<animate attributeName="width" from="10" to="30" dur="4s" repeatCount="indefinite"/></rect></svg>`
+	const boxW, boxH = 40, 30
+	loop := smilLoopMS([]byte(svgData))
+	if n := animFrameCount(boxW, boxH, loop); n != animFrameCeil {
+		t.Fatalf("fixture n = %d, want %d", n, animFrameCeil)
+	}
+	frameDiffStub(t, []byte(svgData), animFrameCeil)
+	svg := filepath.Join(t.TempDir(), "long.svg")
+	if err := os.WriteFile(svg, []byte(svgData), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
+		t.Fatal(err)
+	}
+	old := animWireMaxBytes
+	t.Cleanup(func() { animWireMaxBytes = old })
+	animWireMaxBytes = 1 << 30
+	ctx := context.Background()
+	sizes := func(n int) (root, blob int64) {
+		t.Helper()
+		set, _ := buildAnimSet(ctx, svg, []byte(svgData), "aeye-anim-probe", 1, fullCrop(), boxW, boxH, n, loop, animPartial, true)
+		if set == nil {
+			t.Fatalf("buildAnimSet(n=%d) = nil", n)
+		}
+		ri, err := os.Stat(set.Root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bi, err := os.Stat(set.Blob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ri.Size(), bi.Size()
+	}
+	root, blob12 := sizes(animFrameBase)
+	_, blob30 := sizes(animFrameCeil)
+	if blob12 >= blob30 {
+		t.Skipf("blob(12)=%d >= blob(30)=%d: no cap separates them", blob12, blob30)
+	}
+	if root > blob12 {
+		t.Skipf("root %d over blob(12) %d", root, blob12)
+	}
+
+	animWireMaxBytes = blob12
+	resetAnimCaches(t)
+	set := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true)
+	if set == nil {
+		t.Fatal("renderAnimFrames = nil, want the animFrameBase fallback")
+	}
+	if !set.Wire || len(set.Plan.Frames)+1 != animFrameBase {
+		t.Errorf("Wire=%v frames=%d, want wire with %d frames", set.Wire, len(set.Plan.Frames)+1, animFrameBase)
+	}
+	if want := int(math.Round(float64(loop) / animFrameBase)); set.Plan.GapMS != want {
+		t.Errorf("GapMS = %d, want %d", set.Plan.GapMS, want)
+	}
+	if again := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true); again != set {
+		t.Error("second call missed the cache")
+	}
+
+	// A root frame alone over the cap is not curable by fewer frames.
+	animWireMaxBytes = root - 1
+	resetAnimCaches(t)
+	if got := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true); got != nil {
+		t.Errorf("root over cap: got %+v, want nil", got)
 	}
 }

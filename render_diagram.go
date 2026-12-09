@@ -169,7 +169,7 @@ func runRenderDiagram(in, out string) error {
 	var stdin io.Reader
 	if svgAnimates(svg) {
 		// From stdin resvg has no file to resolve relative hrefs against.
-		rasterIn, stdin = "-", bytes.NewReader(animFrameSVG(svg, 0, animFrameMax))
+		rasterIn, stdin = "-", bytes.NewReader(animFrameSVG(svg, 0, animFrameBase))
 		args = append(args, "--resources-dir", filepath.Dir(svgPath))
 	}
 	_, err = runResvg(context.Background(), stdin, append(args, rasterIn, out)...)

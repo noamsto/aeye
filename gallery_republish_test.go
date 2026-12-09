@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"encoding/base64"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -164,6 +166,7 @@ func TestRepublishHoldsThenSwaps(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			animStub(t)
+			stubAnimNow(t, time.Unix(1_700_000_000, 0))
 			m, rec := newRepublishModel(t)
 			m.bridged = tc.bridged
 			dir := t.TempDir()
@@ -723,4 +726,286 @@ func TestRepublishResizeEndsHold(t *testing.T) {
 	if m.slots[0].path != e.Path || m.slots[0].w != l.previewW || m.slots[0].h != l.previewH {
 		t.Errorf("slot 0 = %+v, want %q at %dx%d", m.slots[0], e.Path, l.previewW, l.previewH)
 	}
+}
+
+// uncacheStrip removes the cached strip thumbnail for pngPath so the next
+// transmit misses on its filmstrip slot.
+func uncacheStrip(t *testing.T, m *galleryModel, pngPath string) {
+	t.Helper()
+	cachePath, ok := pngCacheName(pngPath, m.l.stripW, m.l.stripH)
+	if !ok {
+		t.Fatalf("pngCacheName(%q) failed", pngPath)
+	}
+	if err := os.Remove(cachePath); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+}
+
+func TestRepublishKeepsThumbUntilReady(t *testing.T) {
+	assertKeepAndSwap := func(t *testing.T, m *galleryModel, rec *transmitRecorder, republish func() string) {
+		t.Helper()
+		oldID := m.stripID(0)
+		oldPath := m.images[0].Path
+		if m.slots[1].path != oldPath {
+			t.Fatalf("setup: slot 1 path = %q, want %q", m.slots[1].path, oldPath)
+		}
+
+		m.cacheMiss = false
+		from := rec.Len()
+		newPath := republish()
+		out := written(rec, from)
+
+		if !m.cacheMiss {
+			t.Error("expected cacheMiss = true on uncached strip thumb")
+		}
+		if bytes.Contains(out, []byte(deleteImage(oldID))) {
+			t.Errorf("republish deleted old strip thumb id %d before replacement was ready: %q", oldID, out)
+		}
+		if m.slots[1].path != oldPath {
+			t.Errorf("slot 1 path = %q, want held %q", m.slots[1].path, oldPath)
+		}
+
+		cachedPNG(newPath, m.l.stripW, m.l.stripH)
+		from = rec.Len()
+		m.transmitView()
+		out = written(rec, from)
+
+		newID := m.stripID(0)
+		if newID == oldID {
+			t.Errorf("stripID(0) stayed %d, want swap to alternate id", oldID)
+		}
+		if m.slots[1].path != newPath {
+			t.Errorf("slot 1 path = %q, want %q", m.slots[1].path, newPath)
+		}
+		if !bytes.Contains(out, fmt.Appendf(nil, "\x1b_Gi=%d,a=T", newID)) {
+			t.Errorf("expected store for new strip id %d, got %q", newID, out)
+		}
+	}
+
+	t.Run("selected_slot", func(t *testing.T) {
+		coldCache(t)
+		m, rec := newRepublishModel(t)
+		dir := t.TempDir()
+		publishLines(t, m, diagramLine(t, m, dir, "flow", hashA, staticFixtureSVG))
+
+		assertKeepAndSwap(t, m, rec, func() string {
+			lineB := diagramLine(t, m, dir, "flow", hashB, staticFixtureSVG)
+			newPath := filepath.Join(dir, hashB+"-dark.png")
+			uncacheStrip(t, m, newPath)
+			publishLines(t, m, lineB)
+			return newPath
+		})
+	})
+
+	t.Run("non_selected_slot", func(t *testing.T) {
+		coldCache(t)
+		m, rec := newRepublishModel(t)
+		dir := t.TempDir()
+		lineFlowA := diagramLine(t, m, dir, "flow", hashA, staticFixtureSVG)
+		lineOther := diagramLine(t, m, dir, "other", hashC, staticFixtureSVG)
+		publishLines(t, m, lineFlowA, lineOther)
+		m.cursor = 1
+		m.transmitView()
+
+		assertKeepAndSwap(t, m, rec, func() string {
+			lineFlowB := diagramLine(t, m, dir, "flow", hashB, staticFixtureSVG)
+			newPath := filepath.Join(dir, hashB+"-dark.png")
+			uncacheStrip(t, m, newPath)
+			publishLines(t, m, lineFlowB, lineOther)
+			if m.cursor != 1 {
+				t.Fatalf("cursor moved to %d, want 1", m.cursor)
+			}
+			return newPath
+		})
+	})
+
+	t.Run("different_name_deletes", func(t *testing.T) {
+		coldCache(t)
+		m, rec := newRepublishModel(t)
+		dir := t.TempDir()
+		publishLines(t, m, diagramLine(t, m, dir, "flow", hashA, staticFixtureSVG))
+		oldID := m.stripID(0)
+		oldPath := m.images[0].Path
+		if m.slots[1].path != oldPath {
+			t.Fatalf("setup: slot 1 path = %q, want %q", m.slots[1].path, oldPath)
+		}
+
+		lineOther := diagramLine(t, m, dir, "other", hashB, staticFixtureSVG)
+		otherPath := filepath.Join(dir, hashB+"-dark.png")
+		uncacheStrip(t, m, otherPath)
+		m.cacheMiss = false
+		from := rec.Len()
+		publishLines(t, m, lineOther)
+		out := written(rec, from)
+
+		if !m.cacheMiss {
+			t.Error("expected cacheMiss = true on uncached replacement thumb")
+		}
+		if !bytes.Contains(out, []byte(deleteImage(oldID))) {
+			t.Errorf("expected deleteImage(%d) when replacing with a different diagram, got %q", oldID, out)
+		}
+		if m.slots[1].path != "" {
+			t.Errorf("slot 1 path = %q, want empty after replacing with a different diagram", m.slots[1].path)
+		}
+	})
+}
+
+func stubAnimNow(t *testing.T, start time.Time) *time.Time {
+	t.Helper()
+	now := start
+	prev := animNow
+	animNow = func() time.Time { return now }
+	t.Cleanup(func() { animNow = prev })
+	return &now
+}
+
+func animStartFrame(t *testing.T, out []byte) int {
+	t.Helper()
+	var frame int
+	for _, body := range apcBodies(out) {
+		kv, _ := apcKeys(body)
+		if kv["a"] == "a" && kv["c"] != "" {
+			c, err := strconv.Atoi(kv["c"])
+			if err != nil {
+				t.Fatalf("invalid c=%q in %q: %v", kv["c"], body, err)
+			}
+			frame = c
+		}
+	}
+	return frame
+}
+
+func TestRepublishCarriesAnimPhase(t *testing.T) {
+	t0 := time.Unix(1_700_000_000, 0)
+
+	t.Run("same_name_steady_loop", func(t *testing.T) {
+		animStub(t)
+		now := stubAnimNow(t, t0)
+		m, rec := newRepublishModel(t)
+		dir := t.TempDir()
+		zoomTo(t, m, dir, animFixtureSVG, false)
+		if m.anim.phasePeriod <= 0 {
+			t.Fatal("setup: phasePeriod not recorded")
+		}
+
+		*now = now.Add(m.anim.phasePeriod / 2)
+		republishAnimated(t, dir, m, "flow", hashB)
+		cmd := handleMsg(m, vectorReady(t, m))
+		if cmd == nil {
+			t.Fatal("vectorReadyMsg kicked no frame render")
+		}
+		amsg, ok := cmd().(animReadyMsg)
+		if !ok || amsg.set == nil {
+			t.Fatalf("frame render msg = %#v, want animReadyMsg with a set", amsg)
+		}
+		frames1 := 1 + len(amsg.set.Plan.Frames)
+		expectedMidFrame := int(math.Floor(0.5*float64(frames1)))%frames1 + 1
+
+		from := rec.Len()
+		handleMsg(m, amsg)
+		got := animStartFrame(t, written(rec, from))
+		if got != expectedMidFrame || got <= 1 {
+			t.Fatalf("first swap start frame = %d, want %d (> 1)", got, expectedMidFrame)
+		}
+
+		*now = now.Add(m.anim.phasePeriod / 4)
+		republishAnimated(t, dir, m, "flow", hashC)
+		cmd = handleMsg(m, vectorReady(t, m))
+		if cmd == nil {
+			t.Fatal("second vectorReadyMsg kicked no frame render")
+		}
+		amsg2, ok := cmd().(animReadyMsg)
+		if !ok || amsg2.set == nil {
+			t.Fatalf("second frame render msg = %#v, want animReadyMsg with a set", amsg2)
+		}
+		frames2 := 1 + len(amsg2.set.Plan.Frames)
+		expectedNextFrame := int(math.Floor(0.75*float64(frames2)))%frames2 + 1
+
+		from = rec.Len()
+		handleMsg(m, amsg2)
+		got2 := animStartFrame(t, written(rec, from))
+		if got2 != expectedNextFrame {
+			t.Errorf("second swap start frame = %d, want %d", got2, expectedNextFrame)
+		}
+	})
+
+	t.Run("finite_loop_resets", func(t *testing.T) {
+		animStub(t)
+		now := stubAnimNow(t, t0)
+		m, rec := newRepublishModel(t)
+		dir := t.TempDir()
+		zoomTo(t, m, dir, animFixtureSVG, false)
+
+		*now = now.Add(m.anim.phasePeriod / 2)
+		republishAnimated(t, dir, m, "flow", hashB)
+		cmd := handleMsg(m, vectorReady(t, m))
+		if cmd == nil {
+			t.Fatal("vectorReadyMsg kicked no frame render")
+		}
+		amsg, ok := cmd().(animReadyMsg)
+		if !ok || amsg.set == nil {
+			t.Fatalf("frame render msg = %#v, want animReadyMsg with a set", amsg)
+		}
+		s := *amsg.set
+		s.Plan.Loops = 1
+		amsg.set = &s
+
+		from := rec.Len()
+		handleMsg(m, amsg)
+		if got := animStartFrame(t, written(rec, from)); got != 0 {
+			t.Errorf("finite loop emitted c=%d, want 0 (omitted)", got)
+		}
+	})
+
+	t.Run("different_name_resets", func(t *testing.T) {
+		animStub(t)
+		now := stubAnimNow(t, t0)
+		m, rec := newRepublishModel(t)
+		dir := t.TempDir()
+		zoomTo(t, m, dir, animFixtureSVG, false)
+
+		*now = now.Add(m.anim.phasePeriod / 2)
+		publishLines(t, m, diagramLine(t, m, dir, "roster", hashB, animFixtureSVG))
+		cmd := handleMsg(m, vectorReady(t, m))
+		if cmd == nil {
+			t.Fatal("vectorReadyMsg kicked no frame render")
+		}
+		amsg, ok := cmd().(animReadyMsg)
+		if !ok || amsg.set == nil {
+			t.Fatalf("frame render msg = %#v, want animReadyMsg with a set", amsg)
+		}
+
+		from := rec.Len()
+		handleMsg(m, amsg)
+		if got := animStartFrame(t, written(rec, from)); got != 0 {
+			t.Errorf("different diagram emitted c=%d, want 0 (omitted)", got)
+		}
+	})
+
+	t.Run("after_stop_anim_resets", func(t *testing.T) {
+		animStub(t)
+		now := stubAnimNow(t, t0)
+		m, rec := newRepublishModel(t)
+		dir := t.TempDir()
+		zoomTo(t, m, dir, animFixtureSVG, false)
+
+		*now = now.Add(m.anim.phasePeriod / 2)
+		m.stopAnim()
+
+		republishAnimated(t, dir, m, "flow", hashB)
+		cmd := handleMsg(m, vectorReady(t, m))
+		if cmd == nil {
+			t.Fatal("vectorReadyMsg kicked no frame render")
+		}
+		amsg, ok := cmd().(animReadyMsg)
+		if !ok || amsg.set == nil {
+			t.Fatalf("frame render msg = %#v, want animReadyMsg with a set", amsg)
+		}
+
+		from := rec.Len()
+		handleMsg(m, amsg)
+		if got := animStartFrame(t, written(rec, from)); got != 0 {
+			t.Errorf("after stopAnim emitted c=%d, want 0 (omitted)", got)
+		}
+	})
 }

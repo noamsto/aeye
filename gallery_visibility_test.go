@@ -18,22 +18,168 @@ import (
 // focus is not part of it — #133 first blamed focus, scoping the bug too narrowly.
 func TestParsePaneVisible(t *testing.T) {
 	tests := []struct {
-		name string
-		out  string
-		want bool
+		name          string
+		out           string
+		controlClient bool
+		want          bool
 	}{
-		{"active pane, attached current window", "1 1 0 1", true},
-		{"inactive pane, attached current window", "1 1 0 0", true},
-		{"pane in a non-current window", "0 1 0 1", false},
-		{"current window of a detached session", "1 0 0 1", false},
-		{"zoomed window, another pane holds the zoom", "1 1 1 0", false},
-		{"zoomed window, we hold the zoom", "1 1 1 1", true},
-		{"unparseable output falls back to visible", "no tmux here", true},
+		{"active pane, attached current window", "1 1 0 1", false, true},
+		{"inactive pane, attached current window", "1 1 0 0", false, true},
+		{"ordinary client on another window", "0 1 0 1", false, false},
+		{"relayed/control-mode client on another window", "0 1 0 1", true, true},
+		{"current window of a detached session", "1 0 0 1", false, false},
+		{"detached session even with controlClient", "0 0 0 1", true, false},
+		{"zoomed window, another pane holds the zoom", "1 1 1 0", false, false},
+		{"zoomed other pane with controlClient", "0 1 1 0", true, false},
+		{"zoomed window, we hold the zoom", "1 1 1 1", false, true},
+		{"zoomed self pane with controlClient", "0 1 1 1", true, true},
+		{"unparseable output falls back to visible", "no tmux here", false, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := parsePaneVisible(tt.out); got != tt.want {
-				t.Fatalf("parsePaneVisible(%q) = %v, want %v", tt.out, got, tt.want)
+			if got := parsePaneVisible(tt.out, tt.controlClient); got != tt.want {
+				t.Fatalf("parsePaneVisible(%q, %v) = %v, want %v", tt.out, tt.controlClient, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseTickProbe(t *testing.T) {
+	tests := []struct {
+		name        string
+		out         string
+		wantVisible bool
+		wantRelayed bool
+	}{
+		{
+			name:        "relay-only on another window",
+			out:         "0 1 0 1\n1 xterm-kitty\n",
+			wantVisible: true,
+			wantRelayed: true,
+		},
+		{
+			name:        "mixed interactive and control on another window",
+			out:         "0 1 0 1\n0 xterm-kitty\n1 xterm-kitty\n",
+			wantVisible: true,
+			wantRelayed: false,
+		},
+		{
+			name:        "ordinary-only on another window",
+			out:         "0 1 0 1\n0 xterm-kitty\n",
+			wantVisible: false,
+			wantRelayed: false,
+		},
+		{
+			name:        "detached session",
+			out:         "1 0 0 1\n",
+			wantVisible: false,
+			wantRelayed: false,
+		},
+		{
+			name:        "detached session even with control client",
+			out:         "0 0 0 1\n1 xterm-kitty\n",
+			wantVisible: false,
+			wantRelayed: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotVisible, gotRelayed := parseTickProbe(tt.out)
+			if gotVisible != tt.wantVisible || gotRelayed != tt.wantRelayed {
+				t.Fatalf("parseTickProbe(%q) = (%v, %v), want (%v, %v)", tt.out, gotVisible, gotRelayed, tt.wantVisible, tt.wantRelayed)
+			}
+		})
+	}
+}
+
+func TestTmuxPaneVisibleAndTickProbe(t *testing.T) {
+	resetCache := func() {
+		selfPaneCache.mu.Lock()
+		selfPaneCache.tmux = ""
+		selfPaneCache.tty = ""
+		selfPaneCache.id = ""
+		selfPaneCache.mu.Unlock()
+	}
+
+	origTTYFn := selfTTYFn
+	selfTTYFn = func() string { return "/dev/pts/42" }
+	resetCache()
+	t.Cleanup(func() {
+		selfTTYFn = origTTYFn
+		resetCache()
+	})
+
+	t.Setenv("TMUX", "/tmp/fake,1,0")
+
+	tests := []struct {
+		name        string
+		displayOut  string
+		clientsOut  string
+		wantVisible bool
+		wantRelayed bool
+	}{
+		{
+			name:        "control-mode client on another window",
+			displayOut:  "0 1 0 1",
+			clientsOut:  "1 xterm-kitty",
+			wantVisible: true,
+			wantRelayed: true,
+		},
+		{
+			name:        "mixed interactive and control-mode clients on another window",
+			displayOut:  "0 1 0 1",
+			clientsOut:  "0 xterm-kitty\n1 xterm-kitty",
+			wantVisible: true,
+			wantRelayed: false,
+		},
+		{
+			name:        "ordinary client on another window",
+			displayOut:  "0 1 0 1",
+			clientsOut:  "0 xterm-kitty",
+			wantVisible: false,
+			wantRelayed: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			binDir := t.TempDir()
+			fakeTmux := filepath.Join(binDir, "tmux")
+			script := fmt.Sprintf(`#!/bin/sh
+case "$1" in
+list-panes)
+	printf '%%s\n' '/dev/pts/42 %%7 0'
+	;;
+display-message)
+	[ "$2" = "-p" ] && [ "$3" = "-t" ] && [ "$4" = "%%7" ] || exit 1
+	cat <<'EOF'
+%s
+EOF
+	for a in "$@"; do
+		if [ "$a" = ";" ]; then
+			cat <<'EOF'
+%s
+EOF
+			break
+		fi
+	done
+	;;
+*)
+	exit 1
+	;;
+esac
+`, tt.displayOut, tt.clientsOut)
+			if err := os.WriteFile(fakeTmux, []byte(script), 0o755); err != nil { //nolint:gosec // executable test stub in t.TempDir()
+				t.Fatalf("write fake tmux: %v", err)
+			}
+			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+			if got := tmuxPaneVisible(); got != tt.wantVisible {
+				t.Errorf("tmuxPaneVisible() = %v, want %v", got, tt.wantVisible)
+			}
+			gotVisible, gotRelayed := tmuxTickProbe()
+			if gotVisible != tt.wantVisible || gotRelayed != tt.wantRelayed {
+				t.Errorf("tmuxTickProbe() = (%v, %v), want (%v, %v)", gotVisible, gotRelayed, tt.wantVisible, tt.wantRelayed)
 			}
 		})
 	}

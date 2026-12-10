@@ -30,7 +30,8 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 # render ENGINE OUTDIR -> SKILL.md with the engine's snippets substituted for
-# the {{INTRO}} / {{WRITE_CALLS}} lines, plus the references.
+# the {{INTRO}} / {{WRITE_CALLS}} / {{DESCRIPTION}} / {{FORK}} / {{BRIEF}} /
+# {{WHERE}} lines, plus the references.
 render() {
 	local engine="$1" out="$2" line
 	mkdir -p "$out"

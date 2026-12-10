@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+bats_require_minimum_version 1.5.0
 # Each adapter's diagrams skill is generated from adapters/core/skills/diagrams
 # (plugin installs copy their own dir, so they can't symlink into core/). Fail
 # loudly when a copy is hand-edited or the source changed without a re-sync.

@@ -1,0 +1,20 @@
+direction: down
+
+tmpl: SKILL.md.tmpl placeholders
+sync: scripts/sync-diagrams-skill.sh
+claude: {
+  fork: engines/claude-code/fork.md
+  skill: claude SKILL.md
+  sub: forked subagent
+}
+others: codex cursor pi agy unchanged
+hook: plugin/scripts/diagrams.sh
+carousel: aeye carousel
+
+tmpl -> sync: placeholders
+sync -> fork: context, model, background false
+sync -> skill: Claude copy only
+sync -> others: byte-identical
+sub -> skill: body is the prompt
+sub -> hook: Write .d2
+hook -> carousel: PostToolUse render

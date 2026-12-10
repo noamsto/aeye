@@ -1,0 +1,16 @@
+direction: down
+
+tmpl: adapters/core/skills/diagrams/SKILL.md.tmpl
+sync: scripts/sync-diagrams-skill.sh
+skill: adapters/claude-code/plugin/skills/diagrams/SKILL.md
+lead: Expensive lead session
+refs: references/style-and-layout.md
+hook: plugin/scripts/diagrams.sh
+carousel: aeye carousel
+
+tmpl -> sync: one template
+sync -> skill: claude copy
+lead -> skill: skill body loads in-session
+skill -> refs: same context
+skill -> hook: Write .d2
+hook -> carousel: PostToolUse render

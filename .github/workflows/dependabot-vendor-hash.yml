@@ -24,10 +24,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: vendor-hash-${{ github.event.workflow_run.head_branch }}
-  cancel-in-progress: true
-
 jobs:
   gate:
     if: >-
@@ -75,6 +71,11 @@ jobs:
   fix-hash:
     needs: gate
     if: needs.gate.outputs.proceed == 'true'
+    # On the job, not the workflow: runs the gate skips (or a fork's branch of
+    # the same name) must not join the group and cancel a real fix.
+    concurrency:
+      group: vendor-hash-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

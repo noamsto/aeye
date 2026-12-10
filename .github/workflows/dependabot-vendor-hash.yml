@@ -4,31 +4,83 @@ name: dependabot-vendor-hash
 # expression pins, so every Go bump it opens fails the `nix` job until that
 # hash is corrected. This pushes the correction onto the PR branch.
 #
-# pull_request_target is what grants access to the App secrets:
-# Dependabot-triggered events cannot read Actions secrets at all. The push
-# uses the App token, so the job's own token stays read-only.
+# It runs after `ci` fails rather than on pull_request_target: GitHub blocks
+# pull_request_target by default in public repositories since 2026-12-02, and
+# Dependabot-triggered pull_request runs cannot read Actions secrets. A
+# workflow_run job runs the default-branch copy of this file with the Actions
+# secrets. The push uses the App token, so the job's own token stays read-only.
+#
+# Loop safety: the App's push re-runs ci. If that still fails, the gate skips
+# the run whose head commit is the fixer's own commit, so a hash that will not
+# converge leaves the PR red for a human instead of pushing forever.
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
-    paths:
-      - go.mod
-      - go.sum
+  # Safe despite the trigger: the default-branch copy of this file runs, the
+  # untrusted build below runs with no token in the job, and only *.nix is
+  # ever committed. The gate acts only on a same-repo Dependabot PR.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [ci]
+    types: [completed]
 
 permissions:
   contents: read
 
-concurrency:
-  group: vendor-hash-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
-
 jobs:
+  gate:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure'
+      && github.event.workflow_run.event == 'pull_request'
+      && github.event.workflow_run.head_repository.full_name == github.repository
+      && startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+      && github.event.workflow_run.head_commit.message != 'build(deps): fix Nix hashes'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      proceed: ${{ steps.pr.outputs.proceed }}
+    steps:
+      - id: pr
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          # The PR must still be at the commit ci ran on, from this repo, by
+          # Dependabot: the branch name alone says nothing about the author.
+          pr=$(gh api "repos/$GH_REPO/commits/$HEAD_SHA/pulls" \
+            | jq -r --arg branch "$HEAD_BRANCH" --arg base "$BASE" \
+                --arg repo "$GH_REPO" --arg sha "$HEAD_SHA" \
+              'map(select(.head.ref == $branch and .head.repo.full_name == $repo and .base.ref == $base and .head.sha == $sha and .user.login == "dependabot[bot]")) | first | .number // empty')
+          if [ -z "$pr" ]; then
+            echo "::notice::No current Dependabot PR from $HEAD_BRANCH at $HEAD_SHA; nothing to do."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Only Go bumps can stale the vendorHash.
+          if gh api --paginate "repos/$GH_REPO/pulls/$pr/files" --jq '.[].filename' \
+            | grep -qxE 'go\.(mod|sum)'; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::PR #$pr does not touch go.mod/go.sum; nothing to do."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+          fi
+
   fix-hash:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    needs: gate
+    if: needs.gate.outputs.proceed == 'true'
+    # On the job, not the workflow: runs the gate skips (or a fork's branch of
+    # the same name) must not join the group and cancel a real fix.
+    concurrency:
+      group: vendor-hash-${{ github.event.workflow_run.head_branch }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.ref }}
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
 
       # The action defaults to writing the job token into nix.conf as an
@@ -56,7 +108,7 @@ jobs:
       - name: Push the corrected hashes
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REF: ${{ github.event.workflow_run.head_branch }}
         run: |
           set -euo pipefail
           if git diff --quiet -- '*.nix'; then
@@ -74,4 +126,6 @@ jobs:
             "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           # An App token push re-triggers CI, so the stale `nix` failure clears
           # itself; a GITHUB_TOKEN push would leave the check pending forever.
-          git push origin "HEAD:${HEAD_REF}"
+          # A plain push: it is rejected if the branch moved since ci ran, and
+          # the newer commit's own ci run triggers a fresh pass.
+          git push origin "HEAD:refs/heads/${HEAD_REF}"

@@ -1,4 +1,5 @@
 #!/usr/bin/env bats
+bats_require_minimum_version 1.5.0
 # Each adapter's diagrams skill is generated from adapters/core/skills/diagrams
 # (plugin installs copy their own dir, so they can't symlink into core/). Fail
 # loudly when a copy is hand-edited or the source changed without a re-sync.
@@ -57,6 +58,34 @@ setup() {
 @test "an unknown argument is rejected, not treated as write mode" {
 	run "$SYNC" --bogus
 	[ "$status" -eq 2 ]
+}
+
+@test "write mode sets claude fork frontmatter and leaves other adapters unchanged" {
+	aside="$BATS_TEST_TMPDIR/aside"
+	mkdir -p "$aside"
+	cp "$SCRATCH/adapters/codex/plugin/skills/diagrams/SKILL.md" "$aside/codex.md"
+	cp "$SCRATCH/adapters/cursor/skills/diagrams/SKILL.md" "$aside/cursor.md"
+	cp "$SCRATCH/adapters/pi/skills/diagrams/SKILL.md" "$aside/pi.md"
+	cp "$SCRATCH/adapters/agy/plugin/skills/diagrams/SKILL.md" "$aside/agy.md"
+
+	run "$SYNC"
+	[ "$status" -eq 0 ]
+
+	claude="$SCRATCH/adapters/claude-code/plugin/skills/diagrams/SKILL.md"
+	fm="$(awk 'BEGIN { n = 0 } /^---$/ { n++; if (n == 2) exit; next } n == 1' "$claude")"
+	printf '%s\n' "$fm" | grep -qx 'context: fork'
+	printf '%s\n' "$fm" | grep -Eq '^model: (haiku|sonnet)$'
+	printf '%s\n' "$fm" | grep -qx 'background: false'
+	grep -Eq '^description: ".*"' "$claude"
+
+	cmp "$aside/codex.md" "$SCRATCH/adapters/codex/plugin/skills/diagrams/SKILL.md"
+	cmp "$aside/cursor.md" "$SCRATCH/adapters/cursor/skills/diagrams/SKILL.md"
+	cmp "$aside/pi.md" "$SCRATCH/adapters/pi/skills/diagrams/SKILL.md"
+	cmp "$aside/agy.md" "$SCRATCH/adapters/agy/plugin/skills/diagrams/SKILL.md"
+	run ! grep -q '^context:' "$aside/codex.md"
+	run ! grep -q '^context:' "$aside/cursor.md"
+	run ! grep -q '^context:' "$aside/pi.md"
+	run ! grep -q '^context:' "$aside/agy.md"
 }
 
 @test "the always-loaded SKILL.md stays slim (<= 11000 bytes)" {

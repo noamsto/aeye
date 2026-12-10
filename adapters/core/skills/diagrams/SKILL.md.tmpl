@@ -1,6 +1,7 @@
 ---
 name: diagrams
-description: Use when a picture beats prose — drawing architecture, data flow, state machines, pipelines, or entity relationships as a D2 diagram that renders into the aeye viewer. Covers where to write the file, house style, and core syntax; deeper references load on demand.
+{{DESCRIPTION}}
+{{FORK}}
 ---
 
 # Diagrams (D2 → carousel)
@@ -9,6 +10,7 @@ description: Use when a picture beats prose — drawing architecture, data flow,
 
 Every `d2` block here and in the references is a complete, single-board source —
 copy one and edit it.
+{{BRIEF}}
 
 ## When to draw (and when not to)
 
@@ -20,11 +22,7 @@ copy one and edit it.
 
 ## Where to write it
 
-Write the `.d2` file to the scratch dir named in the SessionStart guidance —
-an absolute path under the carousel state dir
-(`<state-dir>/images/diagrams/src/<name>.d2`), **outside any repo**. These are
-throwaway diagram sources, not project artifacts; never write `.d2` files into
-the working project.
+{{WHERE}}
 
 `<name>` is the caption the carousel shows under the diagram, so name the file
 for the concept it draws, in kebab-case — `auth-token-flow`, `render-pipeline`,

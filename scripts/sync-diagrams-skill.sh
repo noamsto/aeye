@@ -30,7 +30,8 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 # render ENGINE OUTDIR -> SKILL.md with the engine's snippets substituted for
-# the {{INTRO}} / {{WRITE_CALLS}} lines, plus the references.
+# the {{INTRO}} / {{WRITE_CALLS}} / {{DESCRIPTION}} / {{FORK}} / {{BRIEF}} /
+# {{WHERE}} lines, plus the references.
 render() {
 	local engine="$1" out="$2" line
 	mkdir -p "$out"
@@ -38,6 +39,30 @@ render() {
 		case "$line" in
 		"{{INTRO}}") cat "$src/engines/$engine/intro.md" ;;
 		"{{WRITE_CALLS}}") cat "$src/engines/$engine/write-calls.md" ;;
+		"{{DESCRIPTION}}")
+			if [[ -f "$src/engines/$engine/description.md" ]]; then
+				cat "$src/engines/$engine/description.md"
+			else
+				printf '%s\n' 'description: Use when a picture beats prose — drawing architecture, data flow, state machines, pipelines, or entity relationships as a D2 diagram that renders into the aeye viewer. Covers where to write the file, house style, and core syntax; deeper references load on demand.'
+			fi
+			;;
+		"{{FORK}}")
+			if [[ -f "$src/engines/$engine/fork.md" ]]; then
+				cat "$src/engines/$engine/fork.md"
+			fi
+			;;
+		"{{BRIEF}}")
+			if [[ -f "$src/engines/$engine/brief.md" ]]; then
+				cat "$src/engines/$engine/brief.md"
+			fi
+			;;
+		"{{WHERE}}")
+			if [[ -f "$src/engines/$engine/where.md" ]]; then
+				cat "$src/engines/$engine/where.md"
+			else
+				cat "$src/where.md"
+			fi
+			;;
 		*) printf '%s\n' "$line" ;;
 		esac
 	done <"$src/SKILL.md.tmpl" >"$out/SKILL.md"

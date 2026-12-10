@@ -1,6 +1,9 @@
 ---
 name: diagrams
-description: Use when a picture beats prose — drawing architecture, data flow, state machines, pipelines, or entity relationships as a D2 diagram that renders into the aeye viewer. Covers where to write the file, house style, and core syntax; deeper references load on demand.
+description: "Use when a picture beats prose — drawing architecture, data flow, state machines, pipelines, or entity relationships as a D2 diagram into the aeye viewer. Brief: purpose, real node and edge names, absolute path [state-dir]/images/diagrams/src/[kebab].d2, constraints such as direction down."
+context: fork
+model: sonnet
+background: false
 ---
 
 # Diagrams (D2 → carousel)
@@ -12,6 +15,13 @@ and the carousel shows it like any other image — auto-opening once per session
 
 Every `d2` block here and in the references is a complete, single-board source —
 copy one and edit it.
+## Brief
+
+No conversation. Draw only:
+
+$ARGUMENTS
+
+Need purpose, real names, and the absolute `.d2` path in the brief (kebab-case, under `images/diagrams/src/`). No path: stop. You have no SessionStart dir. Direction in the brief wins; otherwise use Flow direction. Never write into a repo.
 
 ## When to draw (and when not to)
 
@@ -23,11 +33,7 @@ copy one and edit it.
 
 ## Where to write it
 
-Write the `.d2` file to the scratch dir named in the SessionStart guidance —
-an absolute path under the carousel state dir
-(`<state-dir>/images/diagrams/src/<name>.d2`), **outside any repo**. These are
-throwaway diagram sources, not project artifacts; never write `.d2` files into
-the working project.
+Write the one `.d2` named in the brief, an absolute path under `images/diagrams/src/`, outside any repo. You have no SessionStart path. No path in the brief: stop.
 
 `<name>` is the caption the carousel shows under the diagram, so name the file
 for the concept it draws, in kebab-case — `auth-token-flow`, `render-pipeline`,
@@ -36,12 +42,7 @@ previous render: the hook prunes any earlier image filed under the same name, so
 to revise a diagram, overwrite the same file and it replaces the old one in the
 carousel instead of stacking beside it.
 
-That pruning only fires if the write lands under the right name, so write **one
-`.d2` per tool call, named by absolute path**. The hook takes the file the call
-names: an explicit `file_path`, else the first `.d2` token in the command that exists on disk,
-resolved against the *project* cwd. A call naming two `.d2` files renders the
-first only; a path made relative by an earlier `cd` resolves to nothing and
-renders nothing.
+Write **one** `.d2` per tool call, as an absolute path. The hook reads `file_path`, else the first `.d2` that exists, resolved against the project cwd. Two `.d2` paths render the first only. A relative path after `cd` renders nothing.
 
 Only a `.d2` under the scratch dir's `src/` is adopted into the carousel. A
 `.d2` anywhere else still renders but files nothing, and a `<name>-check.d2` /

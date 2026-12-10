@@ -1,0 +1,1 @@
+description: "Use when a picture beats prose — drawing architecture, data flow, state machines, pipelines, or entity relationships as a D2 diagram into the aeye viewer. Brief: purpose, real node and edge names, absolute path [state-dir]/images/diagrams/src/[kebab].d2, constraints such as direction down."

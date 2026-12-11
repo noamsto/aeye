@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.18.0](https://github.com/noamsto/aeye/compare/v1.17.0...v1.18.0) (2026-12-10)
+
+
+### Features
+
+* **diagrams:** fork the Claude skill onto Sonnet ([#464](https://github.com/noamsto/aeye/issues/464)) ([a7d3117](https://github.com/noamsto/aeye/commit/a7d3117bc2d2ffb747642e83ad261e262d0dfbb7))
+
 ## [1.17.0](https://github.com/noamsto/aeye/compare/v1.16.1...v1.17.0) (2026-12-09)
 
 

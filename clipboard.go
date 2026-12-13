@@ -1,8 +1,10 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,28 +12,130 @@ import (
 	"strings"
 )
 
-// copyImageToClipboard puts the image file's bytes on the system clipboard so it
-// can be pasted straight into a chat or doc. macOS drives the pasteboard through
-// osascript; elsewhere it prefers wl-copy on Wayland and falls back to xclip on
-// X11 (both daemonize to hold the selection, so Run returns once the bytes are
-// handed off).
-func copyImageToClipboard(path string) error {
+// copyKind says where a copy landed, so the footer can tell the user.
+type copyKind int
+
+const (
+	copyLocal       copyKind = iota // host clipboard tool / pasteboard
+	copyRemoteImage                 // image sent to the viewer's terminal (OSC 5522)
+	copyRemotePath                  // path text sent to the viewer's terminal (OSC 52)
+)
+
+// status is the footer text for a successful copy.
+func (k copyKind) status() string {
+	switch k {
+	case copyRemoteImage:
+		return "Copied image"
+	case copyRemotePath:
+		return "Copied path — terminal can't take images"
+	case copyLocal:
+	}
+	return "Copied image to clipboard"
+}
+
+// copyImageToClipboard puts the image on the clipboard of whoever is looking at
+// it. A viewer attached over ssh (or a host with no display to reach) gets it
+// through terminal escapes written to tty; otherwise macOS drives the pasteboard
+// through osascript, and elsewhere wl-copy on Wayland / xclip on X11 hold the
+// selection (both daemonize, so Run returns once the bytes are handed off).
+func copyImageToClipboard(path, termname string, tty io.Writer) (copyKind, error) {
+	if clientRemote() || !localClipboardReachable() {
+		return copyViaTerminal(path, termname, tty)
+	}
 	if runtime.GOOS == "darwin" {
 		name, args := macClipboardCmd(path, mimeForPath(path))
-		return exec.Command(name, args...).Run() //nolint:gosec // args are built by the tool, not shell-interpreted
+		return copyLocal, exec.Command(name, args...).Run() //nolint:gosec // args are built by the tool, not shell-interpreted
 	}
 	name, args := clipboardTool(mimeForPath(path))
-	if name == "" {
-		return errors.New("no clipboard tool found (install wl-clipboard or xclip)")
-	}
 	f, err := os.Open(path) //nolint:gosec // path is the user's own image file
 	if err != nil {
-		return err
+		return copyLocal, err
 	}
 	defer f.Close()                    //nolint:errcheck // read-only file; close error is irrelevant
 	cmd := exec.Command(name, args...) //nolint:gosec // args are built by the tool, not shell-interpreted
 	cmd.Stdin = f
-	return cmd.Run()
+	return copyLocal, cmd.Run()
+}
+
+// localClipboardReachable reports whether a host clipboard tool can reach a
+// clipboard at all: macOS always, elsewhere only with a tool on PATH and a
+// display to talk to.
+func localClipboardReachable() bool {
+	if runtime.GOOS == "darwin" {
+		return true
+	}
+	name, _ := clipboardTool("image/png")
+	return name != "" && (os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("DISPLAY") != "")
+}
+
+// clientRemote reports whether the viewer sits on another machine. A package var
+// so tests can pick a side without a tmux server.
+var clientRemote = tmuxClientRemote
+
+// tmuxClientRemote reads the attaching client's locality from the tmux session
+// environment: tmux refreshes SSH_CONNECTION on attach (update-environment), so
+// it is present exactly when the latest attaching client came in over ssh. With
+// several clients attached the last attach wins: a best-effort guess.
+func tmuxClientRemote() bool {
+	if os.Getenv("TMUX") == "" {
+		return os.Getenv("SSH_CONNECTION") != ""
+	}
+	out, err := exec.Command("tmux", "show-environment", "SSH_CONNECTION").Output()
+	if err != nil {
+		return os.Getenv("SSH_CONNECTION") != ""
+	}
+	v, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "SSH_CONNECTION=")
+	return ok && v != ""
+}
+
+// copyViaTerminal hands the image to the viewer's terminal: the kitty clipboard
+// protocol (OSC 5522) carries the image itself where the terminal supports it;
+// anywhere else OSC 52 carries the file's path as text.
+func copyViaTerminal(path, termname string, tty io.Writer) (copyKind, error) {
+	if tty == nil {
+		return copyLocal, errors.New("no reachable clipboard (wl-clipboard/xclip with a display) and no terminal to copy through")
+	}
+	if supportsKittyClipboard(termname) {
+		data, err := os.ReadFile(path) //nolint:gosec // path is the user's own image file
+		if err != nil {
+			return copyRemoteImage, err
+		}
+		_, err = io.WriteString(tty, osc5522Image(mimeForPath(path), data))
+		return copyRemoteImage, err
+	}
+	_, err := io.WriteString(tty, osc52Text(path))
+	return copyRemotePath, err
+}
+
+// supportsKittyClipboard reports whether the outer terminal speaks OSC 5522.
+// Only kitty is known to; termname is the client's own (tmux client_termname).
+func supportsKittyClipboard(termname string) bool {
+	return strings.HasPrefix(termname, "xterm-kitty")
+}
+
+// kittyClipChunk is the raw bytes per OSC 5522 data chunk (4096 base64 bytes).
+const kittyClipChunk = 3072
+
+// osc5522Image builds the kitty clipboard write: open, one wdata per chunk
+// (mime and payload base64), then an empty wdata to commit. Each sequence is
+// wrapped for tmux passthrough.
+func osc5522Image(mime string, data []byte) string {
+	var b strings.Builder
+	b.WriteString(tmuxPassthrough("\x1b]5522;type=write\x1b\\"))
+	mime64 := base64.StdEncoding.EncodeToString([]byte(mime))
+	for len(data) > 0 {
+		n := min(len(data), kittyClipChunk)
+		b.WriteString(tmuxPassthrough("\x1b]5522;type=wdata:mime=" + mime64 + ";" +
+			base64.StdEncoding.EncodeToString(data[:n]) + "\x1b\\"))
+		data = data[n:]
+	}
+	b.WriteString(tmuxPassthrough("\x1b]5522;type=wdata\x1b\\"))
+	return b.String()
+}
+
+// osc52Text builds the OSC 52 clipboard write for text, wrapped for tmux.
+func osc52Text(text string) string {
+	return tmuxPassthrough("\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(text)) + "\x1b\\")
 }
 
 // macClipboardCmd builds the osascript invocation that copies the image at path

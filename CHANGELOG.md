@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.0](https://github.com/noamsto/aeye/compare/v1.18.0...v1.19.0) (2026-12-13)
+
+
+### Features
+
+* **anim:** raise the frame rate of animated diagrams to 20 fps ([#467](https://github.com/noamsto/aeye/issues/467)) ([4038615](https://github.com/noamsto/aeye/commit/40386158c6b441a66f95f3287c3e3aac14ec0041))
+
 ## [1.18.0](https://github.com/noamsto/aeye/compare/v1.17.0...v1.18.0) (2026-12-10)
 
 

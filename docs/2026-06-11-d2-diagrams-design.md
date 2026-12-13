@@ -251,8 +251,9 @@ animation on the selected preview.
   and `AEYE_ANIMATE` not `0`. Bridged/relayed viewers qualify too, but their root
   frame and rect blob are zlib-compressed on disk and sent with `o=z`, because the
   bridge fetches every frame file over ssh. If either compressed file would exceed
-  the 8 MiB per-file cap, a loop longer than 12 frames is retried at 12 frames;
-  only if that still misses the cap is the preview static.
+  the 8 MiB per-file cap, the render is abandoned as soon as the compressed
+  frames pass it and retried with a proportionally smaller frame count (down to
+  8 frames); only if that still misses the cap is the preview static.
 - **Zoom.** The visible crop animates. Only the crop window is rasterized, so a
   crop frame costs the same as a fit frame. During pan/zoom the preview is static;
   the animation re-attaches once the sharp crop lands.
@@ -260,9 +261,16 @@ animation on the selected preview.
   viewer is hidden. An in-flight render is cancelled on the visible-to-hidden
   edge, on a selection change and on a framing change (pan/zoom); an unchanged
   framing is not restarted.
-- **Frame budget.** n = min(clamp(ceil(loop / 120 ms), 12, 30), 96 MiB / fitted-frame RGBA bytes),
-  with 12 when the loop length is unknown (hooks and D2 edges); under 8 frames
-  the diagram renders 8 frames at a reduced resolution that kitty scales up. Hook-only loops keep a 100 ms gap, so 12 frames is 1.2 s; a SMIL loop's gap is loop / n.
+- **Frame budget.** n = clamp(ceil(loop / 50 ms), 12, 80), with 12 when the loop
+  length is unknown (hooks and D2 edges). Frames are streamed: frame 0 is kept,
+  every other frame is diffed against it and dropped once its changed rects are
+  packed (and zlib-compressed over the wire), so only frame 0, the 4 frames in
+  flight and the packed rects are held. The packed bytes are limited to 96 MiB
+  (the 8 MiB relay cap over the wire); past the limit the render stops and
+  retries with n scaled to what fits (at least one fewer, never under 8). When
+  even 8 whole frames overrun 96 MiB the diagram renders 8 frames at a reduced
+  resolution that kitty scales up. Hook-only loops keep a 100 ms gap, so 12 frames
+  is 1.2 s; a SMIL loop's gap is loop / n.
 
 ### Measured
 

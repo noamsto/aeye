@@ -1,0 +1,11 @@
+direction: down
+count: "animFrameCount\nn = clamp(loop/50ms, 12, 80)\nno budget clamp" {style.fill: "#fde68a"}
+stream: "encodeAnimFrames\nframe 0 kept; workers diff + pack\neach frame, then drop it" {style.fill: "#fde68a"}
+lim: "packed bytes vs limit\n96 MiB raw / 8 MiB wire" {style.fill: "#fde68a"}
+step: "animStepDown\nproportional retry, floor 8" {style.fill: "#fde68a"}
+done: "buildAnimSet writes files\ncache key keeps first-try n"
+count -> stream
+stream -> lim: per frame
+lim -> done: fits
+lim -> step: over
+step -> stream: smaller n

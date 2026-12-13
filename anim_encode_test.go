@@ -194,16 +194,46 @@ func TestAnimFrameCount(t *testing.T) {
 		want         int
 	}{
 		{"hooks-only", 1000, 1000, 0, 12},
-		{"3.6s", 800, 800, 3600, 30},
-		{"1.2s floors at max", 1000, 1000, 1200, 12},
-		{"60s ceils", 800, 800, 60000, 30},
-		{"2s", 800, 800, 2000, 17},
-		{"budget caps long loop", 1600, 1400, 12000, 11},
-		{"hooks-only budget", 1700, 1600, 0, 9},
+		{"3.6s", 800, 800, 3600, 72},
+		{"1.2s", 1000, 1000, 1200, 24},
+		{"2s", 800, 800, 2000, 40},
+		{"short loop floors at base", 800, 800, 300, 12},
+		{"60s ceils", 800, 800, 60000, 80},
+		{"big box is not lowered by the budget", 1600, 1400, 12000, 80},
+		{"hooks-only big box", 1700, 1600, 0, 12},
 		{"over budget", 2000, 2000, 3600, 0},
 	} {
 		if got := animFrameCount(tc.w, tc.h, tc.loopMS); got != tc.want {
 			t.Errorf("%s: animFrameCount(%d,%d,%d) = %d, want %d", tc.name, tc.w, tc.h, tc.loopMS, got, tc.want)
+		}
+	}
+	// A 3.6 s loop that fits plays at 20 fps or better.
+	if n := animFrameCount(800, 800, 3600); 3600/n > 50 {
+		t.Errorf("3.6 s loop gets a %d ms gap with %d frames, want <= 50", 3600/n, n)
+	}
+}
+
+func TestAnimStepDown(t *testing.T) {
+	const limit = 1000
+	for _, tc := range []struct {
+		name        string
+		n, done     int
+		used, limit int64
+		want        int
+	}{
+		{"twice the limit halves it, not the floor", 80, 79, 2 * limit, limit, 36},
+		{"just over the limit gives up a few frames", 72, 71, limit + 1, limit, 64},
+		{"aborted part-way scales by the frames done", 80, 40, 2 * limit, limit, 19},
+		{"never below animFrameMin", 12, 11, 50 * limit, limit, animFrameMin},
+		{"always at least one fewer", 20, 19, limit * 95 / 100, limit, 19},
+		{"nothing done yet", 30, 0, 0, limit, 29},
+	} {
+		got := animStepDown(tc.n, tc.done, tc.used, tc.limit)
+		if got != tc.want {
+			t.Errorf("%s: animStepDown(%d,%d,%d,%d) = %d, want %d", tc.name, tc.n, tc.done, tc.used, tc.limit, got, tc.want)
+		}
+		if got >= tc.n && tc.n > animFrameMin {
+			t.Errorf("%s: %d is not below n=%d", tc.name, got, tc.n)
 		}
 	}
 }
@@ -282,4 +312,36 @@ func equalPlans(a, b animPlan) bool {
 		}
 	}
 	return true
+}
+
+// The reference encoders the streaming path is checked against.
+
+// encodeAnim diffs every frame against frames[0]; see animEncodeFrame.
+func encodeAnim(frames []*image.NRGBA, forceFull, single bool) (blob []byte, p animPlan) {
+	b := frames[0].Bounds()
+	fs := make([]animFrame, len(frames)-1)
+	parts := make([][]byte, len(frames)-1)
+	for i, cur := range frames[1:] {
+		fs[i], parts[i] = animEncodeFrame(frames[0], cur, forceFull, single)
+	}
+	return animJoin(b.Dx(), b.Dy(), fs, parts)
+}
+
+// zlibWire compresses the root pixels as one zlib stream and each rect's slice
+// of blob as its own, so a frame's O/S still delimits an inflatable chunk. The
+// returned plan has the compressed Off/Size; rect geometry stays the decoded one.
+func zlibWire(rootPix, blob []byte, plan animPlan) (rootZ, blobZ []byte, wirePlan animPlan) {
+	zw := newZlibWriter()
+	rootZ, blobZ = zlibStream(zw, nil, rootPix), []byte{}
+	wirePlan = plan
+	wirePlan.Frames = make([]animFrame, len(plan.Frames))
+	for i, f := range plan.Frames {
+		var part []byte
+		wirePlan.Frames[i], part = zlibFrame(zw, f, blob)
+		for j := range wirePlan.Frames[i].Rects {
+			wirePlan.Frames[i].Rects[j].Off += int64(len(blobZ))
+		}
+		blobZ = append(blobZ, part...)
+	}
+	return rootZ, blobZ, wirePlan
 }

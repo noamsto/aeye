@@ -150,14 +150,14 @@ func adaptFill(fill string, dark bool) string {
 	if err != nil {
 		return fill
 	}
-	h, s, l, _ := hsl(c)
+	h, s, l, a := hsl(c)
 	adapted := false
 	if dark && wcagLuminance(fill) > darkFillMaxLuminance {
 		s, l, adapted = math.Min(s, darkFillSaturation), darkFillLightness, true
 	}
 	out := fill
 	if adapted {
-		out = csscolorparser.FromHsl(h, s, l, 1).HexString()
+		out = csscolorparser.FromHsl(h, s, l, a).HexString()
 	}
 	if bestInkContrast(out) >= minInkContrast {
 		return out
@@ -168,7 +168,7 @@ func adaptFill(fill string, dark bool) string {
 	}
 	for l = hslLightness(out); l > 0 && l < 1 && bestInkContrast(out) < minInkContrast; {
 		l += step
-		out = csscolorparser.FromHsl(h, s, l, 1).HexString()
+		out = csscolorparser.FromHsl(h, s, l, a).HexString()
 	}
 	return out
 }

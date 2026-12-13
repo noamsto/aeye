@@ -386,3 +386,16 @@ func TestContrastDocsDiagramsReadable(t *testing.T) {
 		}
 	}
 }
+
+// A translucent fill stays translucent when it is tinted, so a parent or the
+// canvas still shows through.
+func TestAdaptFillKeepsAlpha(t *testing.T) {
+	out := adaptFill("rgba(253,230,138,0.5)", true)
+	c, err := csscolorparser.Parse(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if math.Abs(c.A-0.5) > 0.01 {
+		t.Errorf("adaptFill alpha = %.2f, want 0.5 (%s)", c.A, out)
+	}
+}

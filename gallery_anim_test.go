@@ -1491,9 +1491,11 @@ func TestEncodeAnimFramesMatchesEncodeAnim(t *testing.T) {
 	work := t.TempDir()
 	frames := make([]*image.NRGBA, n)
 	for k := range frames {
-		if frames[k] = rasterizeAnimFrame(ctx, work, data, k, n, fullCrop(), boxW, boxH); frames[k] == nil {
+		img := rasterizeAnimFrame(ctx, work, data, k, n, fullCrop(), boxW, boxH)
+		if img == nil {
 			t.Fatalf("frame %d did not render", k)
 		}
+		frames[k] = img
 	}
 	for _, tc := range []struct{ forceFull, wire bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
 		enc, retry := encodeAnimFrames(ctx, data, fullCrop(), boxW, boxH, n, tc.forceFull, tc.wire)

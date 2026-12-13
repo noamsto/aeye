@@ -184,7 +184,7 @@ func animJoin(w, h int, frames []animFrame, parts [][]byte) ([]byte, animPlan) {
 		}
 		p.Frames[i] = f
 		blob = append(blob, parts[i]...)
-		parts[i] = nil
+		parts[i] = []byte{}
 	}
 	return blob, p
 }
@@ -229,7 +229,7 @@ func newZlibWriter() *zlib.Writer {
 // to the returned part.
 func zlibFrame(zw *zlib.Writer, f animFrame, raw []byte) (animFrame, []byte) {
 	out := animFrame{Full: f.Full, Rects: make([]animRect, len(f.Rects))}
-	var part []byte
+	part := []byte{}
 	for j, r := range f.Rects {
 		off := int64(len(part))
 		part = zlibStream(zw, part, raw[r.Off:r.Off+r.Size])

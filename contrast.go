@@ -1,11 +1,12 @@
 package main
 
 import (
+	"math"
+
 	"github.com/mazznoer/csscolorparser"
 
 	"oss.terrastruct.com/d2/d2graph"
 	"oss.terrastruct.com/d2/d2target"
-	"oss.terrastruct.com/d2/lib/color"
 	"oss.terrastruct.com/d2/lib/label"
 )
 
@@ -37,22 +38,30 @@ func resolvableFill(fill string) bool {
 // 1:1 from graph.Objects/Edges with matching AbsID, so a shape is user-filled
 // exactly when its object's Style.Fill is set.
 //
+// The fill itself is adapted per theme (adaptFill) so a hand-set pastel does not
+// glare on a dark canvas and no fill lands in the band where neither ink reads.
+//
 // Edge labels are handled too: an edge label is drawn inside the lowest container
 // shared by both ends, so if that container (or a filled ancestor) is user-filled
 // the label — which keeps its theme color — would otherwise sit light-on-light.
-func contrastLabels(diagram *d2target.Diagram, graph *d2graph.Graph) {
+func contrastLabels(diagram *d2target.Diagram, graph *d2graph.Graph, dark bool) {
 	fill := make(map[string]string, len(graph.Objects))
 	for _, obj := range graph.Objects {
 		if obj.Style.Fill != nil && obj.Style.FontColor == nil && resolvableFill(obj.Style.Fill.Value) {
-			fill[obj.AbsID()] = obj.Style.Fill.Value
+			fill[obj.AbsID()] = adaptFill(obj.Style.Fill.Value, dark)
 		}
 	}
 	for i := range diagram.Shapes {
 		s := &diagram.Shapes[i]
+		f, ok := fill[s.ID]
+		if !ok {
+			continue
+		}
+		s.Fill = f
 		// A container's label is drawn outside its body (above it, on the canvas),
 		// not on the fill — so contrast it against the canvas, i.e. leave the theme
 		// color. Only labels sitting on the fill (leaf shapes, centered) get inked.
-		if f, ok := fill[s.ID]; ok && !label.FromString(s.LabelPosition).IsOutside() {
+		if !label.FromString(s.LabelPosition).IsOutside() {
 			s.Color = contrastInk(f)
 		}
 	}
@@ -93,13 +102,88 @@ func enclosingFill(obj *d2graph.Object, fill map[string]string) (string, bool) {
 	return "", false
 }
 
-// contrastInk returns the ink — dark or light — that reads best on fill, chosen
-// by relative luminance. fill is any color resolvableFill accepts; a fill that
-// somehow fails to parse scores 0 and takes the light ink.
+// contrastInk returns the ink — dark or light — with the higher WCAG contrast on
+// fill. fill is any color resolvableFill accepts; one that fails to parse scores
+// as black and takes the light ink.
 func contrastInk(fill string) string {
-	l, _ := color.Luminance(fill) // in [0,1]
-	if l > 0.5 {
+	if wcagContrast(fill, contrastDarkInk) > wcagContrast(fill, contrastLightInk) {
 		return contrastDarkInk
 	}
 	return contrastLightInk
+}
+
+const (
+	minInkContrast = 4.5
+	// Above this luminance a fill is a pastel that glares on a dark canvas.
+	darkFillMaxLuminance = 0.16
+	darkFillSaturation   = 0.45
+	darkFillLightness    = 0.22
+)
+
+// wcagLuminance is the WCAG 2.x relative luminance of color; unparseable is 0.
+func wcagLuminance(color string) float64 {
+	c, err := csscolorparser.Parse(color)
+	if err != nil {
+		return 0
+	}
+	lin := func(v float64) float64 {
+		if v <= 0.04045 {
+			return v / 12.92
+		}
+		return math.Pow((v+0.055)/1.055, 2.4)
+	}
+	return 0.2126*lin(c.R) + 0.7152*lin(c.G) + 0.0722*lin(c.B)
+}
+
+// wcagContrast is the WCAG contrast ratio of a and b, in [1,21].
+func wcagContrast(a, b string) float64 {
+	la, lb := wcagLuminance(a), wcagLuminance(b)
+	return (math.Max(la, lb) + 0.05) / (math.Min(la, lb) + 0.05)
+}
+
+// adaptFill makes a hand-set fill fit the theme and guarantees that one of the
+// two inks reads on the result at WCAG AA. On dark a pastel becomes a dark tint
+// of the same hue; on light the fill is kept unless it falls in the mid band
+// where neither ink reaches AA, and is then nudged just far enough.
+func adaptFill(fill string, dark bool) string {
+	c, err := csscolorparser.Parse(fill)
+	if err != nil {
+		return fill
+	}
+	h, s, l, _ := hsl(c)
+	adapted := false
+	if dark && wcagLuminance(fill) > darkFillMaxLuminance {
+		s, l, adapted = math.Min(s, darkFillSaturation), darkFillLightness, true
+	}
+	out := fill
+	if adapted {
+		out = csscolorparser.FromHsl(h, s, l, 1).HexString()
+	}
+	if bestInkContrast(out) >= minInkContrast {
+		return out
+	}
+	step := 0.01
+	if wcagLuminance(out) < 0.185 { // nearer the light ink: darken
+		step = -step
+	}
+	for l = hslLightness(out); l > 0 && l < 1 && bestInkContrast(out) < minInkContrast; {
+		l += step
+		out = csscolorparser.FromHsl(h, s, l, 1).HexString()
+	}
+	return out
+}
+
+func bestInkContrast(fill string) float64 {
+	return math.Max(wcagContrast(fill, contrastDarkInk), wcagContrast(fill, contrastLightInk))
+}
+
+func hsl(c csscolorparser.Color) (h, s, l, a float64) {
+	v := c.Hsl()
+	return v[0], v[1], v[2], v[3]
+}
+
+func hslLightness(fill string) float64 {
+	c, _ := csscolorparser.Parse(fill)
+	_, _, l, _ := hsl(c)
+	return l
 }

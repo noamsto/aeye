@@ -83,7 +83,8 @@ classes: {
 
 A `classes` block alone draws nothing — it's shown as `text` here on purpose;
 drop it into a diagram that has shapes. Carry per-node distinctions on the
-`stroke`, not a hand-set `fill` (a raw fill is baked for one theme).
+`stroke` and role classes, not a hand-set `fill`: aeye adapts a raw
+`style.fill` per theme only as a fallback.
 
 ## Flow direction
 

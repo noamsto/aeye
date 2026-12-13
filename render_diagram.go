@@ -19,6 +19,7 @@ import (
 	"oss.terrastruct.com/d2/d2layouts/d2elklayout"
 	"oss.terrastruct.com/d2/d2lib"
 	"oss.terrastruct.com/d2/d2renderers/d2svg"
+	"oss.terrastruct.com/d2/d2target"
 	"oss.terrastruct.com/d2/lib/log"
 	"oss.terrastruct.com/d2/lib/textmeasure"
 	"oss.terrastruct.com/util-go/go2"
@@ -59,9 +60,20 @@ func renderD2SVG(in string) ([]byte, error) {
 // compileD2SVG is renderD2SVG on source already in memory. inputPath anchors
 // the source's relative imports; "" resolves them against the working dir.
 func compileD2SVG(src, inputPath string) ([]byte, error) {
-	ruler, err := textmeasure.NewRuler()
+	diagram, graph, renderOpts, err := compileD2(src, inputPath)
 	if err != nil {
 		return nil, err
+	}
+	contrastLabels(diagram, graph, paletteMode(*renderOpts.ThemeID) == "dark")
+	return d2svg.Render(diagram, renderOpts)
+}
+
+// compileD2 compiles d2 source to its diagram and graph, before label
+// contrasting.
+func compileD2(src, inputPath string) (*d2target.Diagram, *d2graph.Graph, *d2svg.RenderOpts, error) {
+	ruler, err := textmeasure.NewRuler()
+	if err != nil {
+		return nil, nil, nil, err
 	}
 	layoutResolver := func(engine string) (d2graph.LayoutGraph, error) {
 		if engine == "elk" {
@@ -71,7 +83,7 @@ func compileD2SVG(src, inputPath string) ([]byte, error) {
 	}
 	themeID, err := d2ThemeID()
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	renderOpts := &d2svg.RenderOpts{
 		Pad:     go2.Pointer(int64(d2svg.DEFAULT_PADDING)),
@@ -93,10 +105,9 @@ func compileD2SVG(src, inputPath string) ([]byte, error) {
 		InputPath:      inputPath,
 	}, renderOpts)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	contrastLabels(diagram, graph)
-	return d2svg.Render(diagram, renderOpts)
+	return diagram, graph, renderOpts, nil
 }
 
 var (

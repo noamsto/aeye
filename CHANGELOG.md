@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.20.0](https://github.com/noamsto/aeye/compare/v1.19.0...v1.20.0) (2026-12-13)
+
+
+### Features
+
+* **clipboard:** copy images to the viewer's clipboard over ssh ([#471](https://github.com/noamsto/aeye/issues/471)) ([941b896](https://github.com/noamsto/aeye/commit/941b8969f9877796672b1ec7df91f7a7f2cf8216))
+* **diagrams:** adapt hand-set fills to dark and light themes ([#472](https://github.com/noamsto/aeye/issues/472)) ([e64ec6d](https://github.com/noamsto/aeye/commit/e64ec6d23a75bf95c79cc5b64f354c15e091cc78))
+
 ## [1.19.0](https://github.com/noamsto/aeye/compare/v1.18.0...v1.19.0) (2026-12-13)
 
 

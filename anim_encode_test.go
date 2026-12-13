@@ -313,3 +313,35 @@ func equalPlans(a, b animPlan) bool {
 	}
 	return true
 }
+
+// The reference encoders the streaming path is checked against.
+
+// encodeAnim diffs every frame against frames[0]; see animEncodeFrame.
+func encodeAnim(frames []*image.NRGBA, forceFull, single bool) (blob []byte, p animPlan) {
+	b := frames[0].Bounds()
+	fs := make([]animFrame, len(frames)-1)
+	parts := make([][]byte, len(frames)-1)
+	for i, cur := range frames[1:] {
+		fs[i], parts[i] = animEncodeFrame(frames[0], cur, forceFull, single)
+	}
+	return animJoin(b.Dx(), b.Dy(), fs, parts)
+}
+
+// zlibWire compresses the root pixels as one zlib stream and each rect's slice
+// of blob as its own, so a frame's O/S still delimits an inflatable chunk. The
+// returned plan has the compressed Off/Size; rect geometry stays the decoded one.
+func zlibWire(rootPix, blob []byte, plan animPlan) (rootZ, blobZ []byte, wirePlan animPlan) {
+	zw := newZlibWriter()
+	rootZ, blobZ = zlibStream(zw, nil, rootPix), []byte{}
+	wirePlan = plan
+	wirePlan.Frames = make([]animFrame, len(plan.Frames))
+	for i, f := range plan.Frames {
+		var part []byte
+		wirePlan.Frames[i], part = zlibFrame(zw, f, blob)
+		for j := range wirePlan.Frames[i].Rects {
+			wirePlan.Frames[i].Rects[j].Off += int64(len(blobZ))
+		}
+		blobZ = append(blobZ, part...)
+	}
+	return rootZ, blobZ, wirePlan
+}

@@ -1324,8 +1324,11 @@ func TestAnimOverBudgetCropRendersReduced(t *testing.T) {
 	if set == nil {
 		t.Fatalf("renderAnimFrames(%dx%d box) = nil: over-budget diagram stays static", boxW, boxH)
 	}
-	if got := set.Plan.W * set.Plan.H * 4 * (len(set.Plan.Frames) + 1); got > animBudgetBytes {
+	if got := animSetBytes(set); got > int64(animBudgetBytes) {
 		t.Errorf("frames take %d bytes, over the %d budget", got, animBudgetBytes)
+	}
+	if n := len(set.Plan.Frames) + 1; n != animFrameBase {
+		t.Errorf("frames = %d, want the loop's %d rather than animFrameMin", n, animFrameBase)
 	}
 }
 

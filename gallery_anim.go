@@ -192,11 +192,12 @@ func renderAnimFrames(ctx context.Context, vector string, crop cropFrac, boxW, b
 	n := animFrameCount(fitW, fitH, loop)
 	if n == 0 {
 		// Over the budget even fitted (a zoomed crop fills its box): render
-		// animFrameMin frames at a lower resolution that kitty scales to the
-		// preview's cells, rather than leave the diagram static.
+		// the loop's frames at a lower resolution that kitty scales to the
+		// preview's cells, rather than leave the diagram static. The box is sized
+		// so animFrameMin whole frames fit, which a retry can always fall back to.
 		scale := math.Sqrt(float64(animBudgetBytes) / float64(animFrameMin*fitW*fitH*4))
 		boxW, boxH = max(1, int(float64(boxW)*scale)), max(1, int(float64(boxH)*scale))
-		n = animFrameMin
+		n = animWantFrames(loop)
 		tracef("anim render %s: %dx%d frames are over the frame budget, rendering in a %dx%d box", vector, fitW, fitH, boxW, boxH)
 	}
 	key := animSetKey{fi.ModTime().UnixNano(), crop, boxW, boxH, n, mode, wire}

@@ -36,7 +36,7 @@ type animPlan struct {
 }
 
 // animSet names the root raw RGBA file and the rect blob file of one framing.
-// Wire means both files are zlib-compressed (see zlibWire) and Plan's offsets
+// Wire means both files are zlib-compressed (see zlibFrame) and Plan's offsets
 // address the compressed blob.
 type animSet struct {
 	Root, Blob string
@@ -54,6 +54,11 @@ func animFrameCount(boxW, boxH, loopMS int) int {
 	if animBudgetBytes/(boxW*boxH*4) < animFrameMin {
 		return 0
 	}
+	return animWantFrames(loopMS)
+}
+
+// animWantFrames is the frame count a loopMS-long loop asks for.
+func animWantFrames(loopMS int) int {
 	if loopMS <= 0 {
 		return animFrameBase
 	}
@@ -187,36 +192,6 @@ func animJoin(w, h int, frames []animFrame, parts [][]byte) ([]byte, animPlan) {
 		parts[i] = []byte{}
 	}
 	return blob, p
-}
-
-// encodeAnim diffs every frame against frames[0]; see animEncodeFrame.
-func encodeAnim(frames []*image.NRGBA, forceFull, single bool) (blob []byte, p animPlan) {
-	b := frames[0].Bounds()
-	fs := make([]animFrame, len(frames)-1)
-	parts := make([][]byte, len(frames)-1)
-	for i, cur := range frames[1:] {
-		fs[i], parts[i] = animEncodeFrame(frames[0], cur, forceFull, single)
-	}
-	return animJoin(b.Dx(), b.Dy(), fs, parts)
-}
-
-// zlibWire compresses the root pixels as one zlib stream and each rect's slice
-// of blob as its own, so a frame's O/S still delimits an inflatable chunk. The
-// returned plan has the compressed Off/Size; rect geometry stays the decoded one.
-func zlibWire(rootPix, blob []byte, plan animPlan) (rootZ, blobZ []byte, wirePlan animPlan) {
-	zw := newZlibWriter()
-	rootZ, blobZ = zlibStream(zw, nil, rootPix), []byte{}
-	wirePlan = plan
-	wirePlan.Frames = make([]animFrame, len(plan.Frames))
-	for i, f := range plan.Frames {
-		var part []byte
-		wirePlan.Frames[i], part = zlibFrame(zw, f, blob)
-		for j := range wirePlan.Frames[i].Rects {
-			wirePlan.Frames[i].Rects[j].Off += int64(len(blobZ))
-		}
-		blobZ = append(blobZ, part...)
-	}
-	return rootZ, blobZ, wirePlan
 }
 
 func newZlibWriter() *zlib.Writer {

@@ -211,3 +211,36 @@ func TestSupportsKittyClipboard(t *testing.T) {
 		}
 	}
 }
+
+func TestTmuxClientRemote(t *testing.T) {
+	for _, c := range []struct {
+		name, script string
+		fallback     string
+		want         bool
+	}{
+		{"ssh attach", "echo 'SSH_CONNECTION=1.2.3.4 1 5.6.7.8 22'", "", true},
+		{"removed var", "echo '-SSH_CONNECTION'", "1.2.3.4 1 5.6.7.8 22", false},
+		{"tmux error falls back to env", "exit 1", "1.2.3.4 1 5.6.7.8 22", true},
+		{"tmux error, no env", "exit 1", "", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "tmux"), []byte("#!/bin/sh\n"+c.script+"\n"), 0o700); err != nil { //nolint:gosec // test stub
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir)
+			t.Setenv("TMUX", "/tmp/tmux-1/default,1,0")
+			t.Setenv("SSH_CONNECTION", c.fallback)
+			if got := tmuxClientRemote(); got != c.want {
+				t.Fatalf("got %v, want %v", got, c.want)
+			}
+		})
+	}
+	t.Run("outside tmux uses own env", func(t *testing.T) {
+		t.Setenv("TMUX", "")
+		t.Setenv("SSH_CONNECTION", "x")
+		if !tmuxClientRemote() {
+			t.Fatal("want remote")
+		}
+	})
+}

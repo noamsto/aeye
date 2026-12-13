@@ -47,9 +47,6 @@ func copyImageToClipboard(path, termname string, tty io.Writer) (copyKind, error
 		return copyLocal, exec.Command(name, args...).Run() //nolint:gosec // args are built by the tool, not shell-interpreted
 	}
 	name, args := clipboardTool(mimeForPath(path))
-	if name == "" {
-		return copyLocal, errors.New("no clipboard tool found (install wl-clipboard or xclip)")
-	}
 	f, err := os.Open(path) //nolint:gosec // path is the user's own image file
 	if err != nil {
 		return copyLocal, err
@@ -75,26 +72,20 @@ func localClipboardReachable() bool {
 // so tests can pick a side without a tmux server.
 var clientRemote = tmuxClientRemote
 
-// tmuxClientRemote reads the attaching client's locality. tmux-og records
-// @og_local_DISPLAY / @og_local_WAYLAND_DISPLAY only for non-ssh clients, so
-// either being set means local. Otherwise the session environment's
-// SSH_CONNECTION (refreshed by tmux on attach) says remote. With several
-// clients attached the last attach wins: a best-effort guess.
+// tmuxClientRemote reads the attaching client's locality from the tmux session
+// environment: tmux refreshes SSH_CONNECTION on attach (update-environment), so
+// it is present exactly when the latest attaching client came in over ssh. With
+// several clients attached the last attach wins: a best-effort guess.
 func tmuxClientRemote() bool {
 	if os.Getenv("TMUX") == "" {
 		return os.Getenv("SSH_CONNECTION") != ""
-	}
-	for _, opt := range []string{"@og_local_DISPLAY", "@og_local_WAYLAND_DISPLAY"} {
-		out, err := exec.Command("tmux", "show-option", "-gqv", opt).Output() //nolint:gosec // fixed tmux binary; args are constants
-		if err == nil && strings.TrimSpace(string(out)) != "" {
-			return false
-		}
 	}
 	out, err := exec.Command("tmux", "show-environment", "SSH_CONNECTION").Output()
 	if err != nil {
 		return os.Getenv("SSH_CONNECTION") != ""
 	}
-	return strings.HasPrefix(string(out), "SSH_CONNECTION=") && strings.TrimSpace(string(out)) != "SSH_CONNECTION="
+	v, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "SSH_CONNECTION=")
+	return ok && v != ""
 }
 
 // copyViaTerminal hands the image to the viewer's terminal: the kitty clipboard
@@ -102,7 +93,7 @@ func tmuxClientRemote() bool {
 // anywhere else OSC 52 carries the file's path as text.
 func copyViaTerminal(path, termname string, tty io.Writer) (copyKind, error) {
 	if tty == nil {
-		return copyLocal, errors.New("no terminal to copy through")
+		return copyLocal, errors.New("no clipboard tool found (install wl-clipboard or xclip) and no terminal to copy through")
 	}
 	if supportsKittyClipboard(termname) {
 		data, err := os.ReadFile(path) //nolint:gosec // path is the user's own image file

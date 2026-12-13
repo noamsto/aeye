@@ -1190,44 +1190,49 @@ func TestAnimSMILFixture(t *testing.T) {
 }
 
 func TestAnimGapFollowsLoop(t *testing.T) {
-	gapFor := func(t *testing.T, svgData string, boxW, boxH int) int {
+	// animFramesFor renders svgData through the stub rasterizer and returns the
+	// frames' count and per-frame gap.
+	animFramesFor := func(t *testing.T, svgData string, mode animMode) (n, gap int) {
 		t.Helper()
-		n := animFrameCount(boxW, boxH, smilLoopMS([]byte(svgData)))
-		frameDiffStub(t, []byte(svgData), n)
+		const boxW, boxH = 40, 30
+		frameDiffStub(t, []byte(svgData), animFrameCount(boxW, boxH, smilLoopMS([]byte(svgData))))
 		svg := filepath.Join(t.TempDir(), "g.svg")
 		if err := os.WriteFile(svg, []byte(svgData), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
 			t.Fatal(err)
 		}
-		set := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animPartial, false)
-		if set == nil {
+		got := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, mode, false)
+		if got == nil {
 			t.Fatal("renderAnimFrames = nil")
 		}
-		return set.Plan.GapMS
+		return len(got.Plan.Frames) + 1, got.Plan.GapMS
 	}
 	smil := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect width="10" height="10">` +
 		`<animate attributeName="width" from="10" to="30" dur="2s" repeatCount="indefinite"/></rect></svg>`
 	pulse := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect class="aeye-pulse" width="10" height="10"/></svg>`
 
-	if got := gapFor(t, smil, 40, 30); got < 2000/17-1 || got > 2000/17+1 {
-		t.Errorf("SMIL 2s gap = %d, want about %d", got, 2000/17)
+	if n, gap := animFramesFor(t, smil, animPartial); n != 40 || gap != 50 {
+		t.Errorf("SMIL 2s: %d frames, gap %d ms, want 40 frames and 50 ms", n, gap)
 	}
-	if got := gapFor(t, pulse, 40, 30); got != animGapMS {
-		t.Errorf("hooks-only gap = %d, want %d", got, animGapMS)
+	if _, gap := animFramesFor(t, pulse, animPartial); gap != animGapMS {
+		t.Errorf("hooks-only gap = %d, want %d", gap, animGapMS)
 	}
-	// 1600x1400 fits 11 frames of the budget: hooks keep their gap, only
-	// standard animations stretch theirs.
-	// The diagrams take the box's aspect so the frame fills it.
-	n := animFrameCount(1600, 1400, 12000)
-	if n >= animFrameBase || n == 0 {
-		t.Skipf("budget gives n=%d, test needs 0<n<%d", n, animFrameBase)
+
+	// Whole-frame changes overrun this budget at animFrameBase frames, so both
+	// diagrams step down to animFrameMin: hooks keep their gap, only standard
+	// animations stretch theirs (here above the old 1000 ms clamp).
+	old := animBudgetBytes
+	t.Cleanup(func() { animBudgetBytes = old })
+	animBudgetBytes = 8 * 40 * 30 * 4
+	if animFrameCount(40, 30, 12000) == 0 {
+		t.Fatal("budget no longer fits animFrameMin frames")
 	}
-	fill := func(s string) string { return strings.Replace(s, `viewBox="0 0 40 30"`, `viewBox="0 0 80 70"`, 1) }
-	if got := gapFor(t, fill(pulse), 1600, 1400); got != animGapMS {
-		t.Errorf("hooks-only n=%d gap = %d, want %d", n, got, animGapMS)
+	if n, gap := animFramesFor(t, pulse, animFull); n >= animFrameBase || gap != animGapMS {
+		t.Errorf("hooks-only: %d frames, gap %d ms, want fewer than %d frames and %d ms", n, gap, animFrameBase, animGapMS)
 	}
-	slow := fill(strings.Replace(smil, `dur="2s"`, `dur="12s"`, 1))
-	if got, want := gapFor(t, slow, 1600, 1400), int(12000/float64(n)+0.5); got != want || got <= 1000 {
-		t.Errorf("SMIL 12s n=%d gap = %d, want %d (above the old 1000 clamp)", n, got, want)
+	slow := strings.Replace(smil, `dur="2s"`, `dur="12s"`, 1)
+	n, gap := animFramesFor(t, slow, animFull)
+	if want := min(int(math.Round(12000/float64(n))), 1500); n >= animFrameBase || gap != want || gap <= 1000 {
+		t.Errorf("SMIL 12s: %d frames, gap %d ms, want fewer than %d frames and %d ms (above the old 1000 clamp)", n, gap, animFrameBase, want)
 	}
 }
 
@@ -1324,68 +1329,184 @@ func TestAnimOverBudgetCropRendersReduced(t *testing.T) {
 	}
 }
 
-func TestAnimWireCapFallsBackToFrameMax(t *testing.T) {
-	const svgData = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect width="10" height="10">` +
-		`<animate attributeName="width" from="10" to="30" dur="4s" repeatCount="indefinite"/></rect></svg>`
-	const boxW, boxH = 40, 30
-	loop := smilLoopMS([]byte(svgData))
-	if n := animFrameCount(boxW, boxH, loop); n != animFrameCeil {
-		t.Fatalf("fixture n = %d, want %d", n, animFrameCeil)
+// animSetBytes is what a built set's plan addresses: the sum of its rect sizes.
+func animSetBytes(a *animSet) (total int64) {
+	for _, f := range a.Plan.Frames {
+		for _, r := range f.Rects {
+			total += r.Size
+		}
 	}
-	frameDiffStub(t, []byte(svgData), animFrameCeil)
+	return total
+}
+
+const animSlowSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect width="10" height="10">` +
+	`<animate attributeName="width" from="10" to="30" dur="4s" repeatCount="indefinite"/></rect></svg>`
+
+func writeAnimSlowSVG(t *testing.T, n int) string {
+	t.Helper()
+	frameDiffStub(t, []byte(animSlowSVG), n)
 	svg := filepath.Join(t.TempDir(), "long.svg")
-	if err := os.WriteFile(svg, []byte(svgData), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
+	if err := os.WriteFile(svg, []byte(animSlowSVG), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
 		t.Fatal(err)
 	}
+	return svg
+}
+
+func TestAnimWireCapStepsDownGradually(t *testing.T) {
+	const boxW, boxH = 40, 30
+	loop := smilLoopMS([]byte(animSlowSVG))
+	first := animFrameCount(boxW, boxH, loop)
+	if first != animFrameCeil {
+		t.Fatalf("fixture n = %d, want %d", first, animFrameCeil)
+	}
+	svg := writeAnimSlowSVG(t, first)
 	old := animWireMaxBytes
 	t.Cleanup(func() { animWireMaxBytes = old })
 	animWireMaxBytes = 1 << 30
 	ctx := context.Background()
-	sizes := func(n int) (root, blob int64) {
-		t.Helper()
-		set, _ := buildAnimSet(ctx, svg, []byte(svgData), "aeye-anim-probe", 1, fullCrop(), boxW, boxH, n, loop, animPartial, true)
-		if set == nil {
-			t.Fatalf("buildAnimSet(n=%d) = nil", n)
-		}
-		ri, err := os.Stat(set.Root)
-		if err != nil {
-			t.Fatal(err)
-		}
-		bi, err := os.Stat(set.Blob)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ri.Size(), bi.Size()
+	built, _ := buildAnimSet(ctx, svg, []byte(animSlowSVG), "aeye-anim-probe", 1, fullCrop(), boxW, boxH, 40, loop, animPartial, true)
+	if built == nil {
+		t.Fatal("buildAnimSet(n=40) = nil")
 	}
-	root, blob12 := sizes(animFrameBase)
-	_, blob30 := sizes(animFrameCeil)
-	if blob12 >= blob30 {
-		t.Skipf("blob(12)=%d >= blob(30)=%d: no cap separates them", blob12, blob30)
-	}
-	if root > blob12 {
-		t.Skipf("root %d over blob(12) %d", root, blob12)
+	rootInfo, err := os.Stat(built.Root)
+	if err != nil {
+		t.Fatal(err)
 	}
 
-	animWireMaxBytes = blob12
+	// A cap that 40 frames just fit: the first try (80 frames) overruns it and
+	// the retry lands between the two, not on animFrameBase.
+	animWireMaxBytes = animSetBytes(built)
+	if animWireMaxBytes < rootInfo.Size() {
+		t.Fatalf("cap %d under the root frame %d", animWireMaxBytes, rootInfo.Size())
+	}
 	resetAnimCaches(t)
-	set := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true)
-	if set == nil {
-		t.Fatal("renderAnimFrames = nil, want the animFrameBase fallback")
+	got := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true)
+	if got == nil {
+		t.Fatal("renderAnimFrames = nil, want a stepped-down set")
 	}
-	if !set.Wire || len(set.Plan.Frames)+1 != animFrameBase {
-		t.Errorf("Wire=%v frames=%d, want wire with %d frames", set.Wire, len(set.Plan.Frames)+1, animFrameBase)
+	n := len(got.Plan.Frames) + 1
+	if !got.Wire || n <= animFrameBase || n >= first {
+		t.Errorf("Wire=%v frames=%d, want a wire set between %d and %d frames", got.Wire, n, animFrameBase, first)
 	}
-	if want := int(math.Round(float64(loop) / animFrameBase)); set.Plan.GapMS != want {
-		t.Errorf("GapMS = %d, want %d", set.Plan.GapMS, want)
+	if size := animSetBytes(got); size > animWireMaxBytes {
+		t.Errorf("blob %d bytes, over the %d cap", size, animWireMaxBytes)
 	}
-	if again := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true); again != set {
+	if want := int(math.Round(float64(loop) / float64(n))); got.Plan.GapMS != want {
+		t.Errorf("GapMS = %d, want %d", got.Plan.GapMS, want)
+	}
+	if again := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true); again != got {
 		t.Error("second call missed the cache")
 	}
 
 	// A root frame alone over the cap is not curable by fewer frames.
-	animWireMaxBytes = root - 1
+	animWireMaxBytes = rootInfo.Size() - 1
 	resetAnimCaches(t)
-	if got := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true); got != nil {
-		t.Errorf("root over cap: got %+v, want nil", got)
+	if again := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, true); again != nil {
+		t.Error("root over cap: got a set, want nil")
+	}
+}
+
+// Raw frames are only held for the diff: a budget well under what the whole
+// frames would take still gets the first-try count when their changed rects are
+// small, and a smaller one steps down gradually rather than to animFrameBase.
+func TestAnimBudgetStreams(t *testing.T) {
+	const boxW, boxH = 40, 30
+	first := animFrameCount(boxW, boxH, smilLoopMS([]byte(animSlowSVG)))
+	svg := writeAnimSlowSVG(t, first)
+	old := animBudgetBytes
+	t.Cleanup(func() { animBudgetBytes = old })
+	ctx := context.Background()
+
+	// 80 whole 4800-byte frames are 384000 bytes; their 1024-byte rects (79 of them) fit 90000.
+	animBudgetBytes = 90000
+	got := renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, false)
+	if got == nil || len(got.Plan.Frames)+1 != first {
+		t.Fatalf("set = %v, want all %d frames", got != nil, first)
+	}
+
+	animBudgetBytes = 60000
+	resetAnimCaches(t)
+	got = renderAnimFrames(ctx, svg, fullCrop(), boxW, boxH, animPartial, false)
+	if got == nil {
+		t.Fatal("renderAnimFrames = nil, want a stepped-down set")
+	}
+	if n := len(got.Plan.Frames) + 1; n <= animFrameBase || n >= first {
+		t.Errorf("frames = %d, want between %d and %d", n, animFrameBase, first)
+	}
+	if size := animSetBytes(got); size > int64(animBudgetBytes) {
+		t.Errorf("frames took %d bytes, over the %d budget", size, animBudgetBytes)
+	}
+}
+
+// Over the wire only the compressed bytes are held and counted, so whole
+// frames whose raw size is far over the budget still keep the first-try count.
+func TestAnimWireCountsCompressedBytes(t *testing.T) {
+	const boxW, boxH = 40, 30
+	first := animFrameCount(boxW, boxH, smilLoopMS([]byte(animSlowSVG)))
+	svg := writeAnimSlowSVG(t, first)
+	old := animBudgetBytes
+	t.Cleanup(func() { animBudgetBytes = old })
+	animBudgetBytes = 8 * boxW * boxH * 4
+	got := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animFull, true)
+	if got == nil || len(got.Plan.Frames)+1 != first {
+		t.Fatalf("set = %v, want all %d whole frames", got != nil, first)
+	}
+	if raw := int64(first-1) * boxW * boxH * 4; raw <= int64(animBudgetBytes) {
+		t.Fatalf("raw frames %d bytes fit the %d budget: nothing was proved", raw, animBudgetBytes)
+	}
+}
+
+// Whole-frame changes with only 9-11 frames of budget still animate, at
+// animFrameMin frames, instead of staying static.
+func TestAnimFullFramesStepDownToMin(t *testing.T) {
+	const boxW, boxH = 40, 30
+	pulse := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 30"><rect class="aeye-pulse" width="10" height="10"/></svg>`
+	frameDiffStub(t, []byte(pulse), animFrameBase)
+	svg := filepath.Join(t.TempDir(), "p.svg")
+	if err := os.WriteFile(svg, []byte(pulse), 0o644); err != nil { //nolint:gosec // test fixture in a temp dir
+		t.Fatal(err)
+	}
+	old := animBudgetBytes
+	t.Cleanup(func() { animBudgetBytes = old })
+	animBudgetBytes = 10 * boxW * boxH * 4
+	got := renderAnimFrames(context.Background(), svg, fullCrop(), boxW, boxH, animFull, false)
+	if got == nil {
+		t.Fatal("renderAnimFrames = nil: whole-frame diagram stays static")
+	}
+	if n := len(got.Plan.Frames) + 1; n < animFrameMin || n >= animFrameBase {
+		t.Errorf("frames = %d, want %d..%d", n, animFrameMin, animFrameBase-1)
+	}
+	if size := animSetBytes(got); size > int64(animBudgetBytes) {
+		t.Errorf("frames took %d bytes, over the %d budget", size, animBudgetBytes)
+	}
+}
+
+// The streaming encoder produces the bytes encodeAnim and zlibWire do for the
+// same frames.
+func TestEncodeAnimFramesMatchesEncodeAnim(t *testing.T) {
+	const boxW, boxH, n = 40, 30, 6
+	data := []byte(animSlowSVG)
+	frameDiffStub(t, data, n)
+	ctx := context.Background()
+	work := t.TempDir()
+	frames := make([]*image.NRGBA, n)
+	for k := range frames {
+		if frames[k] = rasterizeAnimFrame(ctx, work, data, k, n, fullCrop(), boxW, boxH); frames[k] == nil {
+			t.Fatalf("frame %d did not render", k)
+		}
+	}
+	for _, tc := range []struct{ forceFull, wire bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		enc, retry := encodeAnimFrames(ctx, data, fullCrop(), boxW, boxH, n, tc.forceFull, tc.wire)
+		if enc == nil {
+			t.Fatalf("%+v: encodeAnimFrames = nil, retry %d", tc, retry)
+		}
+		root := frames[0].Pix
+		blob, plan := encodeAnim(frames, tc.forceFull, tc.wire)
+		if tc.wire {
+			root, blob, plan = zlibWire(root, blob, plan)
+		}
+		if !bytes.Equal(enc.root, root) || !bytes.Equal(enc.blob, blob) || !reflect.DeepEqual(enc.plan, plan) {
+			t.Errorf("%+v: streamed encoding differs from encodeAnim", tc)
+		}
 	}
 }

@@ -8,10 +8,13 @@ import (
 )
 
 const (
-	animTile        = 16
-	animBudgetBytes = 96 << 20
-	animMaxRects    = 256 // a dense 40-edge diagram diffs to ~85 rects over ~28% of the frame
+	animTile     = 16
+	animMaxRects = 256 // a dense 40-edge diagram diffs to ~85 rects over ~28% of the frame
 )
+
+// animBudgetBytes bounds the raw RGBA a framing may accumulate while it is
+// encoded; a variable so tests can lower it.
+var animBudgetBytes = 96 << 20
 
 type animRect struct {
 	X, Y, W, H int
@@ -41,20 +44,33 @@ type animSet struct {
 	Wire       bool
 }
 
-// animFrameCount returns how many frames of a boxW×boxH frame to render for a
-// loopMS-long loop (0 when unknown): animFrameBase, or more for a long loop up to
-// animFrameCeil, lowered to what fits the RGBA budget. 0 when fewer than
-// animFrameMin fit, meaning the frames must be rendered at a lower resolution.
+// animFrameCount returns how many frames of a boxW×boxH frame to try first for
+// a loopMS-long loop (0 when unknown): enough for a gap of animTargetGapMS,
+// within animFrameBase..animFrameCeil. Whether they fit is decided while they
+// are encoded (animStepDown retries with fewer); it returns 0 when even
+// animFrameMin whole frames overrun the RGBA budget, meaning the frames must be
+// rendered at a lower resolution.
 func animFrameCount(boxW, boxH, loopMS int) int {
-	want := animFrameBase
-	if loopMS > 0 {
-		want = min(max((loopMS+animTargetGapMS-1)/animTargetGapMS, animFrameBase), animFrameCeil)
-	}
-	n := min(want, animBudgetBytes/(boxW*boxH*4))
-	if n < animFrameMin {
+	if animBudgetBytes/(boxW*boxH*4) < animFrameMin {
 		return 0
 	}
-	return n
+	if loopMS <= 0 {
+		return animFrameBase
+	}
+	return min(max((loopMS+animTargetGapMS-1)/animTargetGapMS, animFrameBase), animFrameCeil)
+}
+
+// animStepDown returns the frame count to retry with after a try of n frames
+// overran limit: used bytes were accumulated by the done frames when it was
+// abandoned. It scales to what fits with a 10% margin, always at least one
+// frame fewer than n and never below animFrameMin, so the count falls
+// gradually instead of dropping to the floor.
+func animStepDown(n, done int, used, limit int64) int {
+	next := n - 1
+	if done > 0 && used > 0 {
+		next = min(next, int(float64(limit)*0.9*float64(done)/float64(used))+1)
+	}
+	return max(next, animFrameMin)
 }
 
 // diffRects compares base and cur on an animTile grid and returns the changed
@@ -108,80 +124,119 @@ func tileDiffers(base, cur *image.NRGBA, x0, y0, x1, y1 int) bool {
 	return false
 }
 
-// encodeAnim diffs every frame against frames[0] and packs the changed
-// rectangles' RGBA rows into one blob. A frame with too much change, or any
-// frame when forceFull is set, is stored whole. With single, a partial frame's
-// rects collapse into their bounding box so each frame is exactly one rect.
-func encodeAnim(frames []*image.NRGBA, forceFull, single bool) (blob []byte, p animPlan) {
-	b := frames[0].Bounds()
-	p = animPlan{W: b.Dx(), H: b.Dy(), Frames: make([]animFrame, len(frames)-1)}
-	type cut struct {
-		img *image.NRGBA
-		r   image.Rectangle
+// animEncodeFrame diffs cur against base and packs the changed rectangles' RGBA
+// rows into one part, with the returned frame's offsets relative to it. Too
+// much change, or forceFull, stores the frame whole. With single, a partial
+// frame's rects collapse into their bounding box so the frame is exactly one rect.
+func animEncodeFrame(base, cur *image.NRGBA, forceFull, single bool) (animFrame, []byte) {
+	b := base.Bounds()
+	rects := diffRects(base, cur)
+	if single && len(rects) > 1 {
+		bound := rects[0]
+		for _, r := range rects[1:] {
+			bound = bound.Union(r)
+		}
+		rects = []image.Rectangle{bound}
 	}
-	cuts := make([][]cut, len(frames)-1)
+	area := 0
+	for _, r := range rects {
+		area += r.Dx() * r.Dy()
+	}
+	var f animFrame
+	src := cur
+	switch {
+	case forceFull || area*2 > b.Dx()*b.Dy() || len(rects) > animMaxRects:
+		f.Full = true
+		rects = []image.Rectangle{b}
+	case len(rects) == 0:
+		src = base
+		rects = []image.Rectangle{image.Rect(0, 0, 1, 1)}
+	}
 	size := 0
-	for i, cur := range frames[1:] {
-		rects := diffRects(frames[0], cur)
-		if single && len(rects) > 1 {
-			bound := rects[0]
-			for _, r := range rects[1:] {
-				bound = bound.Union(r)
-			}
-			rects = []image.Rectangle{bound}
-		}
-		area := 0
-		for _, r := range rects {
-			area += r.Dx() * r.Dy()
-		}
-		switch {
-		case forceFull || area*2 > p.W*p.H || len(rects) > animMaxRects:
-			p.Frames[i].Full = true
-			cuts[i] = []cut{{cur, b}}
-		case len(rects) == 0:
-			cuts[i] = []cut{{frames[0], image.Rect(0, 0, 1, 1)}}
-		default:
-			for _, r := range rects {
-				cuts[i] = append(cuts[i], cut{cur, r})
-			}
-		}
-		for _, c := range cuts[i] {
-			size += c.r.Dx() * c.r.Dy() * 4
-		}
+	for _, r := range rects {
+		size += r.Dx() * r.Dy() * 4
 	}
-	blob = make([]byte, 0, size)
-	for i, cs := range cuts {
-		for _, c := range cs {
-			off := int64(len(blob))
-			for y := c.r.Min.Y; y < c.r.Max.Y; y++ {
-				o := c.img.PixOffset(c.r.Min.X, y)
-				blob = append(blob, c.img.Pix[o:o+c.r.Dx()*4]...)
-			}
-			p.Frames[i].Rects = append(p.Frames[i].Rects,
-				animRect{c.r.Min.X, c.r.Min.Y, c.r.Dx(), c.r.Dy(), off, int64(len(blob)) - off})
+	part := make([]byte, 0, size)
+	for _, r := range rects {
+		off := int64(len(part))
+		for y := r.Min.Y; y < r.Max.Y; y++ {
+			o := src.PixOffset(r.Min.X, y)
+			part = append(part, src.Pix[o:o+r.Dx()*4]...)
 		}
+		f.Rects = append(f.Rects, animRect{r.Min.X, r.Min.Y, r.Dx(), r.Dy(), off, int64(len(part)) - off})
+	}
+	return f, part
+}
+
+// animJoin concatenates per-frame parts, each with offsets relative to its own
+// start, into one blob and the plan that addresses it.
+func animJoin(w, h int, frames []animFrame, parts [][]byte) ([]byte, animPlan) {
+	size := 0
+	for _, part := range parts {
+		size += len(part)
+	}
+	blob := make([]byte, 0, size)
+	p := animPlan{W: w, H: h, Frames: make([]animFrame, len(frames))}
+	for i, f := range frames {
+		base := int64(len(blob))
+		for j := range f.Rects {
+			f.Rects[j].Off += base
+		}
+		p.Frames[i] = f
+		blob = append(blob, parts[i]...)
+		parts[i] = nil
 	}
 	return blob, p
+}
+
+// encodeAnim diffs every frame against frames[0]; see animEncodeFrame.
+func encodeAnim(frames []*image.NRGBA, forceFull, single bool) (blob []byte, p animPlan) {
+	b := frames[0].Bounds()
+	fs := make([]animFrame, len(frames)-1)
+	parts := make([][]byte, len(frames)-1)
+	for i, cur := range frames[1:] {
+		fs[i], parts[i] = animEncodeFrame(frames[0], cur, forceFull, single)
+	}
+	return animJoin(b.Dx(), b.Dy(), fs, parts)
 }
 
 // zlibWire compresses the root pixels as one zlib stream and each rect's slice
 // of blob as its own, so a frame's O/S still delimits an inflatable chunk. The
 // returned plan has the compressed Off/Size; rect geometry stays the decoded one.
 func zlibWire(rootPix, blob []byte, plan animPlan) (rootZ, blobZ []byte, wirePlan animPlan) {
-	zw, _ := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed) // level is valid, so err is nil
+	zw := newZlibWriter()
 	rootZ, blobZ = zlibStream(zw, nil, rootPix), []byte{}
 	wirePlan = plan
 	wirePlan.Frames = make([]animFrame, len(plan.Frames))
 	for i, f := range plan.Frames {
-		wirePlan.Frames[i] = animFrame{Full: f.Full, Rects: make([]animRect, len(f.Rects))}
-		for j, r := range f.Rects {
-			off := int64(len(blobZ))
-			blobZ = zlibStream(zw, blobZ, blob[r.Off:r.Off+r.Size])
-			r.Off, r.Size = off, int64(len(blobZ))-off
-			wirePlan.Frames[i].Rects[j] = r
+		var part []byte
+		wirePlan.Frames[i], part = zlibFrame(zw, f, blob)
+		for j := range wirePlan.Frames[i].Rects {
+			wirePlan.Frames[i].Rects[j].Off += int64(len(blobZ))
 		}
+		blobZ = append(blobZ, part...)
 	}
 	return rootZ, blobZ, wirePlan
+}
+
+func newZlibWriter() *zlib.Writer {
+	zw, _ := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed) // level is valid, so err is nil
+	return zw
+}
+
+// zlibFrame compresses each rect of f, whose raw bytes sit at its Off/Size in
+// raw, as an independent zlib stream. The returned frame's offsets are relative
+// to the returned part.
+func zlibFrame(zw *zlib.Writer, f animFrame, raw []byte) (animFrame, []byte) {
+	out := animFrame{Full: f.Full, Rects: make([]animRect, len(f.Rects))}
+	var part []byte
+	for j, r := range f.Rects {
+		off := int64(len(part))
+		part = zlibStream(zw, part, raw[r.Off:r.Off+r.Size])
+		r.Off, r.Size = off, int64(len(part))-off
+		out.Rects[j] = r
+	}
+	return out, part
 }
 
 // zlibStream appends src as one independent zlib stream to dst, reusing zw so

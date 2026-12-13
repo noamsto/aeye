@@ -1,0 +1,12 @@
+direction: down
+count: "animFrameCount\nn = clamp(loop/120ms, 12, 30)\nthen min(n, 96 MiB / frame RGBA)"
+raster: "rasterizeAnimFrames\nholds ALL n frames in memory"
+enc: "encodeAnim\ndiffs each frame vs frame 0"
+cap: "buildAnimSet\nblob > 8 MiB relay cap?"
+fall: "fallback: straight to 12 frames\n(300 ms gap)"
+count -> raster
+raster -> enc: "n x frame bytes"
+enc -> cap
+cap -> fall: over
+issue: "roster 561x1200: budget caps n at 37,\n30 frames = 120 ms gap" {style.stroke-dash: 3}
+count -> issue

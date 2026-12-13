@@ -93,7 +93,7 @@ func tmuxClientRemote() bool {
 // anywhere else OSC 52 carries the file's path as text.
 func copyViaTerminal(path, termname string, tty io.Writer) (copyKind, error) {
 	if tty == nil {
-		return copyLocal, errors.New("no clipboard tool found (install wl-clipboard or xclip) and no terminal to copy through")
+		return copyLocal, errors.New("no reachable clipboard (wl-clipboard/xclip with a display) and no terminal to copy through")
 	}
 	if supportsKittyClipboard(termname) {
 		data, err := os.ReadFile(path) //nolint:gosec // path is the user's own image file

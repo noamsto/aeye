@@ -200,6 +200,7 @@ type galleryModel struct {
 	width         int
 	height        int
 	tty           *os.File // raw graphics sink (bypasses bubbletea's stdout)
+	termname      string   // outer client terminal name, for clipboard capability
 	storedIDs     []int    // live kitty image ids (one per slot) after the last transmit
 	slots         []slotState
 	repaintNeeded bool  // a store landed under an id the View already shows; cleared by refreshView
@@ -1426,11 +1427,16 @@ func (m *galleryModel) copySelected() {
 	if len(m.images) == 0 {
 		return
 	}
-	if err := copyImageToClipboard(m.images[m.cursor].Path); err != nil {
+	var out io.Writer
+	if m.tty != nil {
+		out = m.tty
+	}
+	kind, err := copyImageToClipboard(m.images[m.cursor].Path, m.termname, out)
+	if err != nil {
 		m.status = "copy failed: " + err.Error()
 		return
 	}
-	m.status = "Copied image to clipboard"
+	m.status = kind.status()
 }
 
 // dragSelected hands the selected image to an external GUI drag-source so it can
@@ -1775,6 +1781,7 @@ func runGallery(pane string) error {
 		rasterFormat: rasterFmt,
 		theme:        theme,
 		tty:          tty,
+		termname:     termname,
 		mtime:        manifestMtime(pane),
 		visible:      paneVisible(),
 		cursor:       max(0, len(images)-1),

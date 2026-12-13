@@ -1,6 +1,11 @@
 package main
 
 import (
+	"bytes"
+	"encoding/base64"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -75,5 +80,134 @@ func TestClipboardToolPrefersWaylandWhenDisplaySet(t *testing.T) {
 	}
 	if len(args) < 2 || args[len(args)-1] != "image/png" {
 		t.Errorf("expected the mime to be passed through, got %v", args)
+	}
+}
+
+func TestOSC52Text(t *testing.T) {
+	t.Setenv("TMUX", "")
+	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("/x/a.png")) + "\x1b\\"
+	if got := osc52Text("/x/a.png"); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	t.Setenv("TMUX", "/tmp/tmux-1/default,1,0")
+	wantT := "\x1bPtmux;\x1b\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("/x/a.png")) + "\x1b\x1b\\\x1b\\"
+	if got := osc52Text("/x/a.png"); got != wantT {
+		t.Fatalf("tmux: got %q, want %q", got, wantT)
+	}
+}
+
+func TestOSC5522ImageChunks(t *testing.T) {
+	t.Setenv("TMUX", "")
+	data := make([]byte, kittyClipChunk+10)
+	for i := range data {
+		data[i] = byte(i)
+	}
+	m64 := base64.StdEncoding.EncodeToString([]byte("image/png"))
+	want := "\x1b]5522;type=write\x1b\\" +
+		"\x1b]5522;type=wdata:mime=" + m64 + ";" + base64.StdEncoding.EncodeToString(data[:kittyClipChunk]) + "\x1b\\" +
+		"\x1b]5522;type=wdata:mime=" + m64 + ";" + base64.StdEncoding.EncodeToString(data[kittyClipChunk:]) + "\x1b\\" +
+		"\x1b]5522;type=wdata\x1b\\"
+	if got := osc5522Image("image/png", data); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	t.Setenv("TMUX", "/tmp/tmux-1/default,1,0")
+	got := osc5522Image("image/png", []byte("x"))
+	if !strings.HasPrefix(got, "\x1bPtmux;\x1b\x1b]5522;type=write\x1b\x1b\\\x1b\\") || strings.Count(got, "\x1bPtmux;") != 3 {
+		t.Fatalf("tmux wrapping wrong: %q", got)
+	}
+}
+
+func TestCopyRemoteUsesTerminalEscapes(t *testing.T) {
+	t.Setenv("TMUX", "")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "a.png")
+	if err := os.WriteFile(path, []byte("PNGDATA"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := clientRemote
+	clientRemote = func() bool { return true }
+	t.Cleanup(func() { clientRemote = old })
+
+	var buf bytes.Buffer
+	kind, err := copyImageToClipboard(path, "xterm-kitty", &buf)
+	if err != nil || kind != copyRemoteImage || kind.status() != "Copied image" {
+		t.Fatalf("kitty: kind=%v err=%v", kind, err)
+	}
+	if want := osc5522Image("image/png", []byte("PNGDATA")); buf.String() != want {
+		t.Fatalf("kitty bytes %q, want %q", buf.String(), want)
+	}
+
+	buf.Reset()
+	kind, err = copyImageToClipboard(path, "xterm-256color", &buf)
+	if err != nil || kind != copyRemotePath || kind.status() != "Copied path — terminal can't take images" {
+		t.Fatalf("other: kind=%v err=%v", kind, err)
+	}
+	if buf.String() != osc52Text(path) {
+		t.Fatalf("osc52 bytes %q", buf.String())
+	}
+
+	if _, err := copyImageToClipboard(path, "xterm-kitty", nil); err == nil {
+		t.Fatal("nil tty should error")
+	}
+}
+
+func TestCopyLocalSkipsEscapes(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("darwin drives osascript")
+	}
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "wl-copy")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil { //nolint:gosec // test stub
+		t.Fatal(err)
+	}
+	img := filepath.Join(dir, "a.png")
+	if err := os.WriteFile(img, []byte("PNG"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	old := clientRemote
+	clientRemote = func() bool { return false }
+	t.Cleanup(func() { clientRemote = old })
+
+	var buf bytes.Buffer
+	kind, err := copyImageToClipboard(img, "xterm-kitty", &buf)
+	if err != nil || kind != copyLocal || buf.Len() != 0 {
+		t.Fatalf("local: kind=%v err=%v wrote=%q", kind, err, buf.String())
+	}
+}
+
+func TestHeadlessLocalFallsBackToTerminal(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("darwin always has a pasteboard")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "xclip"), []byte("#!/bin/sh\n"), 0o700); err != nil { //nolint:gosec // test stub
+		t.Fatal(err)
+	}
+	img := filepath.Join(dir, "a.png")
+	if err := os.WriteFile(img, []byte("PNG"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMUX", "")
+	t.Setenv("PATH", dir)
+	t.Setenv("WAYLAND_DISPLAY", "")
+	t.Setenv("DISPLAY", "")
+	old := clientRemote
+	clientRemote = func() bool { return false }
+	t.Cleanup(func() { clientRemote = old })
+
+	var buf bytes.Buffer
+	kind, err := copyImageToClipboard(img, "xterm-256color", &buf)
+	if err != nil || kind != copyRemotePath {
+		t.Fatalf("kind=%v err=%v", kind, err)
+	}
+}
+
+func TestSupportsKittyClipboard(t *testing.T) {
+	for term, want := range map[string]bool{"xterm-kitty": true, "xterm-ghostty": false, "xterm-256color": false, "": false} {
+		if got := supportsKittyClipboard(term); got != want {
+			t.Errorf("supportsKittyClipboard(%q) = %v, want %v", term, got, want)
+		}
 	}
 }

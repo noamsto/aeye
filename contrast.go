@@ -142,7 +142,8 @@ func wcagContrast(a, b string) float64 {
 }
 
 // adaptFill makes a hand-set fill fit the theme and guarantees that one of the
-// two inks reads on the result at WCAG AA. On dark a pastel becomes a dark tint
+// two inks reads on the result at WCAG AA (scored on the fill's own RGB,
+// so for opaque fills; a translucent fill is judged ignoring its backdrop). On dark a pastel becomes a dark tint
 // of the same hue; on light the fill is kept unless it falls in the mid band
 // where neither ink reaches AA, and is then nudged just far enough.
 func adaptFill(fill string, dark bool) string {

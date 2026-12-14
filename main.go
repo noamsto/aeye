@@ -35,8 +35,15 @@ var cli struct {
 	Version kong.VersionFlag `short:"v" help:"Print the build version."`
 
 	Open struct {
-		Key string `arg:"" optional:"" help:"Manifest key: <tmux server pid>-<pane> inside tmux, else a Claude Code session id."`
+		Key           string `arg:"" optional:"" help:"Manifest key: <tmux server pid>-<pane> inside tmux, else a Claude Code session id."`
+		Start         string `help:"Open at this image: an image key (as --print-position prints) or a 0-based index. Unknown or out of range falls back to the newest image." placeholder:"KEY|INDEX"`
+		PrintPosition bool   `name:"print-position" help:"On exit, print the key of the image that was showing to stdout (nothing when the carousel is empty)."`
 	} `cmd:"" default:"withargs" help:"Open the image carousel (default)."`
+
+	Unseen struct {
+		Key   string `arg:"" optional:"" help:"Manifest key, as for open."`
+		Count bool   `default:"true" help:"Print the number of images in the manifest the carousel has not displayed yet (0 when there is no manifest)."`
+	} `cmd:"" help:"Read the unseen-image count without starting the viewer; cheap enough to poll from a tmux format."`
 
 	RenderDiagram struct {
 		In  string `arg:"" help:"Input .d2 or .svg file."`
@@ -69,6 +76,8 @@ func main() {
 		kong.UsageOnError(),
 	)
 	switch ctx.Command() {
+	case "unseen", "unseen <key>":
+		runUnseen(cli.Unseen.Key, os.Stdout)
 	case "render-diagram <in> <out>":
 		ctx.FatalIfErrorf(runRenderDiagram(cli.RenderDiagram.In, cli.RenderDiagram.Out))
 	case "publish-diagram <file>":
@@ -80,6 +89,6 @@ func main() {
 	case "render <in> <out>":
 		ctx.FatalIfErrorf(runRender(cli.Render.From, cli.Render.In, cli.Render.Out, os.Stdin))
 	default: // "open" or "open <key>"
-		ctx.FatalIfErrorf(runGallery(cli.Open.Key))
+		ctx.FatalIfErrorf(runGallery(cli.Open.Key, cli.Open.Start, cli.Open.PrintPosition))
 	}
 }

@@ -297,6 +297,7 @@ type galleryModel struct {
 	panGen               uint64
 	bridged              bool
 	tick                 *tickSnapshot
+	seen                 map[string]bool // cropKeys already recorded in the .seen sidecar
 
 	// ownerGone closes when the agent that launched this viewer exits (nil = no
 	// watch). A carousel whose owner is gone outlives its purpose, so its exit
@@ -968,6 +969,7 @@ func (m galleryModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Decode requests and cache misses are raised in helpers that return no
 		// Cmd; arming here schedules each one wherever it came from.
 		cmd = tea.Batch(cmd, nm.armDecode(), nm.armCache(prevLayout))
+		nm.markSeen()
 		nm.tick.publish(nm)
 		next = nm
 	}
@@ -1741,7 +1743,7 @@ func (m galleryModel) thmColor(opt, dark, light string) imgcolor.Color {
 }
 
 // runGallery is the entry point called by main with the key/pane positional arg.
-func runGallery(pane string) error {
+func runGallery(pane, start string, printPosition bool) error {
 	tty, _ := os.OpenFile("/dev/tty", os.O_WRONLY, 0)
 	theme := themestate.Detect()
 	// Init tracing before the first load so its owner decision is captured too.
@@ -1793,6 +1795,10 @@ func runGallery(pane string) error {
 		dragNative: os.Getenv("TMUX") == "" && strings.HasPrefix(termName(), "xterm-kitty") && probeDragProtocol(),
 		bridged:    bridgedPolicy(relayed),
 		tick:       &tickSnapshot{},
+		seen:       readSeen(pane),
+	}
+	if i, ok := startIndex(images, start); ok {
+		m.cursor, m.pinned = i, false
 	}
 	if backend == backendKitty {
 		m.animMode = animModeFor(termname, os.Getenv("AEYE_ANIMATE"))
@@ -1818,10 +1824,13 @@ func runGallery(pane string) error {
 		}()
 	}
 	opts := programOptions(backend)
-	_, err := tea.NewProgram(m, opts...).Run()
+	final, err := tea.NewProgram(m, opts...).Run()
 	if tty != nil {
 		clearPaneImages(tty, pane)
 		_ = tty.Close()
+	}
+	if fm, ok := final.(galleryModel); ok && printPosition {
+		writePosition(os.Stdout, fm)
 	}
 	return err
 }

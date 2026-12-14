@@ -163,6 +163,32 @@ tmux-claude-images   # toggle: run again to close. In tmux, also prefix + I (laz
 It does nothing until images have been captured — the manifest fills as the
 session reads/writes/screenshots images.
 
+### Start position, exit position and unseen count
+
+A launcher that closes and reopens the carousel (a sidebar slot, say) can keep
+your place and show a badge, using three additions to the `aeye` binary:
+
+```bash
+# Reopen at the image that was showing, and report where you left off.
+pos=$(aeye open --print-position --start "$pos" "$key")
+aeye unseen --count "$key"    # images not displayed yet, e.g. 3
+```
+
+- `aeye open --start <image key|index>` opens at that image. The key is what
+  `--print-position` prints (the image path; `d2:<name>` for a named diagram);
+  an index is 0-based. An unknown key or out-of-range index opens at the usual
+  newest image, silently.
+- `aeye open --print-position` prints the selected image's key to stdout when
+  the carousel exits (nothing for an empty one), so a launcher can capture it
+  and pass it back as `--start`. Without the flag stdout stays empty.
+- `aeye unseen [key] --count` prints how many images in that key's manifest the
+  carousel has not displayed yet, and `0` when there is no manifest. An image
+  counts as seen once the carousel shows it. The seen list is a `<key>.seen`
+  file next to the manifest; the command reads it and the manifest only, never
+  starting the viewer or decoding images, so it is cheap to poll from a tmux
+  format. It counts manifest entries, so an image whose file has since been
+  deleted still counts until it is displayed.
+
 ### Keybindings
 
 | Key | Action |

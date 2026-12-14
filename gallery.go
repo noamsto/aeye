@@ -858,6 +858,9 @@ func (m *galleryModel) reload() {
 	}
 	prev := m.images
 	m.images = loadManifest(m.pane, m.theme)
+	if m.seen != nil {
+		m.seen = readSeen(m.pane) // a manifest reset deletes the sidecar under us
+	}
 	m.cursor = clamp(m.cursor, 0, max(0, len(m.images)-1))
 	// The hook re-appends an edited diagram, so follow it to its new slot rather
 	// than let the cursor index land on a neighbour.

@@ -152,6 +152,7 @@ owner_adopt() {
 	cp -p "$IMAGES_DIR/$src.jsonl" "$MANIFEST"
 	cp -p "$IMAGES_DIR/$src.owner" "$OWNER_FILE"
 	[[ -f $IMAGES_DIR/$src.ownerpid ]] && cp -p "$IMAGES_DIR/$src.ownerpid" "$OWNERPID_FILE"
+	[[ -f $IMAGES_DIR/$src.seen ]] && cp -p "$IMAGES_DIR/$src.seen" "${MANIFEST%.jsonl}.seen"
 	return 0
 }
 
@@ -171,7 +172,7 @@ owner_selfheal() {
 		fi
 		owner_adopt "$pane_file" "$session_id"
 		if [[ -f $OWNER_FILE && $(<"$OWNER_FILE") != "$session_id" ]]; then
-			rm -f "$MANIFEST"
+			rm -f "$MANIFEST" "${MANIFEST%.jsonl}.seen"
 		fi
 		owner_claim "$pane_file" "$session_id"
 	fi
@@ -243,9 +244,9 @@ diagram_replace_entry() {
 	done
 }
 
-# _gc_rm BASE -> drop a key's manifest and both sidecars.
+# _gc_rm BASE -> drop a key's manifest and its sidecars.
 _gc_rm() {
-	rm -f "$IMAGES_DIR/$1.jsonl" "$IMAGES_DIR/$1.owner" "$IMAGES_DIR/$1.ownerpid" "$IMAGES_DIR/$1.lock"
+	rm -f "$IMAGES_DIR/$1.jsonl" "$IMAGES_DIR/$1.owner" "$IMAGES_DIR/$1.ownerpid" "$IMAGES_DIR/$1.seen" "$IMAGES_DIR/$1.lock"
 }
 
 # _gc_expired BASE NOW TTL -> true when BASE has been untouched past TTL, aging
@@ -285,12 +286,13 @@ gc_sweep() {
 	# handled once.
 	local -A gc_seen=()
 	local m base
-	for m in "$IMAGES_DIR"/*.jsonl "$IMAGES_DIR"/*.owner "$IMAGES_DIR"/*.ownerpid "$IMAGES_DIR"/*.lock; do
+	for m in "$IMAGES_DIR"/*.jsonl "$IMAGES_DIR"/*.owner "$IMAGES_DIR"/*.ownerpid "$IMAGES_DIR"/*.seen "$IMAGES_DIR"/*.lock; do
 		[[ -e $m ]] || continue
 		base="$(basename "$m")"
 		base="${base%.jsonl}"
 		base="${base%.owner}"
 		base="${base%.ownerpid}"
+		base="${base%.seen}"
 		base="${base%.lock}"
 		[[ $base == "$pane_file" ]] && continue # never GC the pane we just stamped
 		[[ -n ${gc_seen[$base]:-} ]] && continue

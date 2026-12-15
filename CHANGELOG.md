@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.21.0](https://github.com/noamsto/aeye/compare/v1.20.0...v1.21.0) (2026-12-15)
+
+
+### Features
+
+* **open:** start position, exit position and unseen count ([#474](https://github.com/noamsto/aeye/issues/474)) ([044eee9](https://github.com/noamsto/aeye/commit/044eee997558022b88993742b56a87bee2be23a3))
+
 ## [1.20.0](https://github.com/noamsto/aeye/compare/v1.19.0...v1.20.0) (2026-12-13)
 
 

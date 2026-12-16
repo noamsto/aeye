@@ -15,7 +15,7 @@ jobs:
       github.event.workflow_run.conclusion == 'success' &&
       github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main'
-    uses: noamsto/.github/.github/workflows/cascade-notify.yml@v1
+    uses: noamsto/.github/.github/workflows/cascade-notify.yml@v2
     with:
       rev: ${{ github.event.workflow_run.head_sha }}
     secrets:

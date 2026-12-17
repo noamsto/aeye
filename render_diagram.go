@@ -22,7 +22,6 @@ import (
 	"oss.terrastruct.com/d2/d2target"
 	"oss.terrastruct.com/d2/lib/log"
 	"oss.terrastruct.com/d2/lib/textmeasure"
-	"oss.terrastruct.com/util-go/go2"
 
 	"github.com/noamsto/themestate"
 )
@@ -86,7 +85,7 @@ func compileD2(src, inputPath string) (*d2target.Diagram, *d2graph.Graph, *d2svg
 		return nil, nil, nil, err
 	}
 	renderOpts := &d2svg.RenderOpts{
-		Pad:     go2.Pointer(int64(d2svg.DEFAULT_PADDING)),
+		Pad:     new(int64(d2svg.DEFAULT_PADDING)),
 		ThemeID: &themeID,
 		Sketch:  new(os.Getenv("AEYE_D2_SKETCH") != "0"), // on unless =0
 	}

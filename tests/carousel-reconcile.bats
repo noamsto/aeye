@@ -53,6 +53,16 @@ T
 	grep -q 'detach-window --match var:claude_img_src=%9 --target-tab var:aeye_stash=1' "$KITTY_LOG"
 }
 
+@test "reconcile creates a missing state dir instead of failing" {
+	export AEYE_HOST=kitty
+	export CLAUDE_STATUS_DIR="$BATS_TEST_TMPDIR/missing/state"
+	cp "$FIX/kitty-ls-active-9.json" "$KITTY_LS_JSON"
+	printf '%%5\n' >"$VISIBLE_PANES"
+	run bash "$APP" --reconcile
+	[ "$status" -eq 0 ]
+	[ -d "$CLAUDE_STATUS_DIR" ]
+}
+
 @test "a carousel whose pane is off-screen is stashed" {
 	export AEYE_HOST=kitty
 	cp "$FIX/kitty-ls-active-9.json" "$KITTY_LS_JSON" # %9 shown, no stash tab

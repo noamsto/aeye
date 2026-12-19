@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.21.1](https://github.com/noamsto/aeye/compare/v1.21.0...v1.21.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **carousel:** create missing state dir before taking the reconcile lock ([#481](https://github.com/noamsto/aeye/issues/481)) ([581d53a](https://github.com/noamsto/aeye/commit/581d53a3d14e09852d2b9e190ee17a7febca33d6)), refs [#480](https://github.com/noamsto/aeye/issues/480)
+
 ## [1.21.0](https://github.com/noamsto/aeye/compare/v1.20.0...v1.21.0) (2026-12-15)
 
 

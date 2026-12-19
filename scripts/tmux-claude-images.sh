@@ -671,6 +671,7 @@ reconcile() {
 	kitty @ ls >/dev/null 2>&1 || return 0
 	# Serialize overlapping hook firings; a run that can't take the lock is
 	# redundant — the holder reconciles the same state.
+	mkdir -p "$STATE_DIR" 2>/dev/null || return 0
 	exec 9>"$STATE_DIR/.carousel-reconcile.lock"
 	if command -v flock >/dev/null 2>&1; then
 		flock -n 9 2>/dev/null || return 0

@@ -3,7 +3,7 @@ module github.com/noamsto/aeye
 go 1.26.3
 
 require (
-	charm.land/bubbletea/v2 v2.3.0
+	charm.land/bubbletea/v2 v2.4.1
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/alecthomas/kong v1.17.0
 	github.com/charmbracelet/colorprofile v0.4.3
@@ -15,7 +15,6 @@ require (
 	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
 	oss.terrastruct.com/d2 v0.7.2
-	oss.terrastruct.com/util-go v0.1.0
 )
 
 require (
@@ -46,4 +45,5 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/text v0.45.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
+	oss.terrastruct.com/util-go v0.1.0 // indirect
 )
